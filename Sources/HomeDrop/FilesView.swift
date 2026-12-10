@@ -26,6 +26,7 @@ struct FilesView: View {
                     Button("Выбрать файл") { choosingFile = true }
                         .buttonStyle(.borderedProminent)
                         .disabled(uploading || !connection.isConnected)
+                    NavigationLink("Скачанные файлы") { OfflineFilesView() }
                     if !connection.isConnected {
                         Text("Сначала подключитесь к HomeDrop в настройках.")
                             .font(.footnote)
@@ -89,6 +90,77 @@ struct FilesView: View {
         } catch {
             self.error = error.localizedDescription
         }
+    }
+}
+
+struct OfflineFilesView: View {
+    @State private var files: [URL] = []
+    @State private var preview: URL?
+    @State private var deleting: URL?
+    @State private var error: String?
+
+    var body: some View {
+        List {
+            if let error { Text(error).foregroundStyle(.red) }
+            if files.isEmpty {
+                ContentUnavailableView("Нет скачанных файлов", systemImage: "arrow.down.doc")
+            }
+            ForEach(files, id: \.self) { file in
+                HStack {
+                    Button { preview = file } label: {
+                        Label(file.lastPathComponent, systemImage: "doc")
+                    }
+                    Spacer()
+                    ShareLink(item: file)
+                }
+                .swipeActions {
+                    Button("Удалить копию", role: .destructive) { deleting = file }
+                }
+            }
+        }
+        .navigationTitle("На телефоне")
+        .quickLookPreview($preview)
+        .alert("Удалить скачанную копию?", isPresented: Binding(
+            get: { deleting != nil }, set: { if !$0 { deleting = nil } }
+        )) {
+            Button("Удалить", role: .destructive) {
+                if let file = deleting { remove(file) }
+            }
+            Button("Отмена", role: .cancel) {}
+        } message: { Text("Оригинал на NAS сохранится.") }
+        .task { load() }
+    }
+
+    private func load() {
+        do {
+            let documents = try FileManager.default.url(
+                for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true
+            )
+            let directory = documents.appendingPathComponent("Offline")
+            guard FileManager.default.fileExists(atPath: directory.path) else { files = []; return }
+            guard let enumerator = FileManager.default.enumerator(
+                at: directory, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
+                options: [.skipsHiddenFiles]
+            ) else { throw ConnectionError.server("Не удалось открыть скачанные файлы") }
+            var found: [URL] = []
+            for case let url as URL in enumerator {
+                let values = try url.resourceValues(
+                    forKeys: [.isRegularFileKey, .isSymbolicLinkKey]
+                )
+                if values.isRegularFile == true && values.isSymbolicLink != true {
+                    found.append(url)
+                }
+            }
+            files = found.sorted { $0.lastPathComponent < $1.lastPathComponent }
+            error = nil
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private func remove(_ file: URL) {
+        do {
+            try FileManager.default.removeItem(at: file)
+            load()
+        } catch { self.error = error.localizedDescription }
     }
 }
 

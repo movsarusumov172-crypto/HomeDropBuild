@@ -59,7 +59,9 @@ struct PhoneAlbumsView: View {
                                     }
                                 }
                                 if album.collection.canPerform(.delete) {
-                                    Button("Удалить альбом", role: .destructive) { deleting = album }
+                                    Button("Удалить альбом", role: .destructive) {
+                                        deleting = album
+                                    }
                                 }
                             }
                         }
@@ -151,7 +153,6 @@ struct PhoneAlbumsView: View {
             }
             reload()
         } catch { self.error = error.localizedDescription }
-        }
     }
 }
 
