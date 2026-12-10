@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct FilesView: View {
     let space: StorageSpace
@@ -6,11 +7,31 @@ struct FilesView: View {
     @State private var files: [CloudFile] = []
     @State private var error: String?
     @State private var loading = false
+    @State private var choosingFile = false
+    @State private var uploading = false
+    @State private var uploadMessage: String?
 
     var body: some View {
         Group {
             if space == .phone {
-                ContentUnavailableView("Файлы телефона пока недоступны", systemImage: "folder")
+                VStack(spacing: 16) {
+                    ContentUnavailableView {
+                        Label("Файлы телефона", systemImage: "folder")
+                    } description: {
+                        Text("Выберите файл в приложении «Файлы», чтобы отправить его на NAS.")
+                    }
+                    if uploading { ProgressView("Отправка файла") }
+                    if let uploadMessage { Text(uploadMessage).font(.footnote) }
+                    Button("Выбрать файл") { choosingFile = true }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(uploading || !connection.isConnected)
+                    if !connection.isConnected {
+                        Text("Сначала подключитесь к HomeDrop в настройках.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
             } else if loading {
                 ProgressView("Загрузка файлов")
             } else if let error {
@@ -34,6 +55,30 @@ struct FilesView: View {
             }
         }
         .task(id: connection.isConnected) { await load() }
+        .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.item]) { result in
+            switch result {
+            case .success(let url):
+                Task { await upload(url) }
+            case .failure(let error):
+                uploadMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func upload(_ url: URL) async {
+        guard url.startAccessingSecurityScopedResource() else {
+            uploadMessage = "Не удалось получить доступ к файлу."
+            return
+        }
+        defer { url.stopAccessingSecurityScopedResource() }
+        uploading = true
+        defer { uploading = false }
+        do {
+            let uploaded = try await connection.uploadFile(at: url)
+            uploadMessage = uploaded ? "Файл отправлен." : "Этот файл уже находится на NAS."
+        } catch {
+            uploadMessage = "Не удалось отправить файл: \(error.localizedDescription)"
+        }
     }
 
     private func load() async {

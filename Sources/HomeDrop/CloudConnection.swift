@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UniformTypeIdentifiers
 
 struct CloudFile: Decodable, Identifiable {
     let name: String
@@ -34,7 +35,8 @@ enum ConnectionError: LocalizedError {
 @MainActor
 @Observable
 final class CloudConnection {
-    var address = UserDefaults.standard.string(forKey: "serverAddress") ?? "http://192.168.0.57:8090"
+    var address = UserDefaults.standard.string(forKey: "serverAddress")
+        ?? "http://192.168.0.57:8090"
     var deviceName = ""
     var errorMessage: String?
     var isConnected = false
@@ -59,7 +61,7 @@ final class CloudConnection {
         do {
             let device: CurrentDevice = try await request(path: "/api/me")
             guard !device.isLocked || device.isUnlocked else {
-                throw ConnectionError.server("Папка защищена паролем. Разблокировка пока не поддерживается.")
+                throw ConnectionError.server("Папка защищена паролем. Разблокируйте её в настройках.")
             }
             isConnected = true
             errorMessage = nil
@@ -72,7 +74,9 @@ final class CloudConnection {
 
     func register(name: String, claimExisting: Bool, password: String) async {
         do {
-            let registration = Registration(name: name, claimExisting: claimExisting, password: password)
+            let registration = Registration(
+                name: name, claimExisting: claimExisting, password: password
+            )
             let body = try JSONEncoder().encode(registration)
             let _: RegisteredDevice = try await request(path: "/api/devices", body: body)
             await connect()
@@ -101,7 +105,65 @@ final class CloudConnection {
         return URL(string: file.url, relativeTo: baseURL)?.absoluteURL
     }
 
-    private func request<Response: Decodable>(path: String, body: Data? = nil) async throws -> Response {
+    func uploadFile(at url: URL) async throws -> Bool {
+        guard let baseURL else { throw ConnectionError.invalidAddress }
+        let values = try url.resourceValues(
+            forKeys: [.fileSizeKey, .contentTypeKey, .contentModificationDateKey]
+        )
+        guard let size = values.fileSize,
+              let encodedName = url.lastPathComponent.addingPercentEncoding(
+                withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/%"))
+              ) else {
+            throw ConnectionError.server("Не удалось прочитать сведения о файле")
+        }
+        let contentType = values.contentType?.preferredMIMEType ?? "application/octet-stream"
+        let handle = try FileHandle(forReadingFrom: url)
+        let head: Data
+        do {
+            head = try handle.read(upToCount: 64 * 1024) ?? Data()
+            try handle.close()
+        } catch {
+            try? handle.close()
+            throw error
+        }
+        var check = URLRequest(url: baseURL.appendingPathComponent("api/upload/check"))
+        check.httpMethod = "POST"
+        check.setValue(encodedName, forHTTPHeaderField: "X-File-Name")
+        check.setValue(String(size), forHTTPHeaderField: "X-File-Size")
+        check.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        check.httpBody = head
+        let (checkData, checkResponse) = try await URLSession.shared.data(for: check)
+        try validate(checkResponse, data: checkData)
+        let result = try JSONDecoder().decode(UploadCheck.self, from: checkData)
+        if result.exists { return false }
+
+        var upload = URLRequest(url: baseURL.appendingPathComponent("api/upload"))
+        upload.httpMethod = "POST"
+        upload.setValue(encodedName, forHTTPHeaderField: "X-File-Name")
+        upload.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        if let date = values.contentModificationDate {
+            upload.setValue(String(Int64(date.timeIntervalSince1970 * 1000)),
+                            forHTTPHeaderField: "X-File-Modified")
+        }
+        let (data, response) = try await URLSession.shared.upload(for: upload, fromFile: url)
+        try validate(response, data: data)
+        return true
+    }
+
+    private func validate(_ response: URLResponse, data: Data) throws {
+        guard let http = response as? HTTPURLResponse else {
+            throw ConnectionError.server("Сервер вернул неизвестный ответ")
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            let message = (try? JSONDecoder().decode(ServerError.self, from: data).error)
+                ?? "Ошибка сервера: \(http.statusCode)"
+            throw ConnectionError.server(message)
+        }
+    }
+
+    private func request<Response: Decodable>(
+        path: String, body: Data? = nil
+    ) async throws -> Response {
         guard let baseURL, let url = URL(string: path, relativeTo: baseURL)?.absoluteURL else {
             throw ConnectionError.invalidAddress
         }
@@ -112,14 +174,7 @@ final class CloudConnection {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
         let (data, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw ConnectionError.server("Сервер вернул неизвестный ответ")
-        }
-        guard (200..<300).contains(http.statusCode) else {
-            let message = (try? JSONDecoder().decode(ServerError.self, from: data).error)
-                ?? "Ошибка сервера: \(http.statusCode)"
-            throw ConnectionError.server(message)
-        }
+        try validate(response, data: data)
         return try JSONDecoder().decode(Response.self, from: data)
     }
 }
@@ -142,4 +197,8 @@ private struct Registration: Encodable {
 
 private struct UnlockResponse: Decodable {
     let isUnlocked: Bool
+}
+
+private struct UploadCheck: Decodable {
+    let exists: Bool
 }

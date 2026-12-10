@@ -12,7 +12,9 @@ struct SettingsView: View {
         Form {
             Section("Подключение") {
                 LabeledContent("NAS", value: "192.168.0.130")
-                LabeledContent("HomeDrop", value: connection.isConnected ? "Подключён" : "Нет связи")
+                LabeledContent(
+                    "HomeDrop", value: connection.isConnected ? "Подключён" : "Нет связи"
+                )
                 TextField("Адрес сервера HomeDrop", text: $address)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()

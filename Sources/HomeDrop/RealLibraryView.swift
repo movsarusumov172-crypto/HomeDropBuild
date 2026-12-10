@@ -127,7 +127,9 @@ struct PhonePhotoView: View {
             guard asset.mediaType == .video else { return }
             let options = PHVideoRequestOptions()
             options.isNetworkAccessAllowed = true
-            PHImageManager.default().requestPlayerItem(forVideo: asset, options: options) { item, _ in
+            PHImageManager.default().requestPlayerItem(
+                forVideo: asset, options: options
+            ) { item, _ in
                 if let item { player = AVPlayer(playerItem: item) }
             }
         }
