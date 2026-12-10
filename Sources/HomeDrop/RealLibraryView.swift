@@ -1104,6 +1104,7 @@ struct CloudImageThumbnail: View {
                 }
             }
         }
+        .onDisappear { image = nil }
     }
 }
 
@@ -1143,6 +1144,7 @@ struct CloudVideoThumbnail: View {
                 }
             }
         }
+        .onDisappear { image = nil; duration = nil }
     }
 }
 
