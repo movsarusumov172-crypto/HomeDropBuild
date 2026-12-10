@@ -2,6 +2,7 @@ import SwiftUI
 
 struct TransferHistoryView: View {
     @Environment(CloudConnection.self) private var connection
+    private let maximumEstimatedSeconds: TimeInterval = 365 * 24 * 60 * 60
 
     var body: some View {
         List {
@@ -26,6 +27,9 @@ struct TransferHistoryView: View {
                     if let progress = transfer.progress,
                        transfer.status == "active" || transfer.status == "paused" {
                         ProgressView(value: progress)
+                    }
+                    if transfer.status == "active" || transfer.status == "paused" {
+                        Text(transferDetails(transfer)).font(.caption).foregroundStyle(.secondary)
                     }
                     if connection.transfers.canControl(transfer.id) {
                         HStack {
@@ -60,5 +64,38 @@ struct TransferHistoryView: View {
         case "cancelled": "Отменено"
         default: "Неизвестно"
         }
+    }
+
+    private func transferDetails(_ transfer: TransferRecord) -> String {
+        var details: [String] = []
+        if let completed = transfer.completedBytes {
+            let amount = ByteCountFormatter.string(fromByteCount: completed, countStyle: .file)
+            if let total = transfer.totalBytes {
+                let totalAmount = ByteCountFormatter.string(fromByteCount: total, countStyle: .file)
+                details.append("\(amount) из \(totalAmount)")
+            } else {
+                details.append(amount)
+            }
+        }
+        if let speed = transfer.bytesPerSecond,
+           speed.isFinite, speed > 0, speed < Double(Int64.max) {
+            let speedText = ByteCountFormatter.string(
+                fromByteCount: Int64(speed), countStyle: .file
+            )
+            details.append(speedText + "/с")
+            if let completed = transfer.completedBytes, let total = transfer.totalBytes,
+               total > completed {
+                let remaining = Double(total - completed) / speed
+                if remaining.isFinite && remaining < maximumEstimatedSeconds {
+                    let formatter = DateComponentsFormatter()
+                    formatter.allowedUnits = [.hour, .minute, .second]
+                    formatter.unitsStyle = .abbreviated
+                    if let time = formatter.string(from: remaining) {
+                        details.append("Осталось ≈ \(time)")
+                    }
+                }
+            }
+        }
+        return details.joined(separator: " · ")
     }
 }

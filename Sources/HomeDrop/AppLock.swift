@@ -36,8 +36,9 @@ final class AppLock {
     ) {
         self.defaults = defaults
         self.authenticator = authenticator
-        isEnabled = defaults.bool(forKey: "appLockEnabled")
-        isLocked = isEnabled
+        let enabled = defaults.bool(forKey: "appLockEnabled")
+        isEnabled = enabled
+        isLocked = enabled
     }
 
     func enable() async {

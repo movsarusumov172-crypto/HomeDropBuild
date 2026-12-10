@@ -9,6 +9,15 @@ struct TransferRecord: Codable, Identifiable {
     var status: String
     var error: String?
     var progress: Double?
+    var completedBytes: Int64?
+    var totalBytes: Int64?
+    var bytesPerSecond: Double?
+}
+
+private struct TransferMeasurement {
+    var sampleDate: Date
+    var sampleBytes: Int64
+    var lastUpdate: Date
 }
 
 @MainActor
@@ -20,6 +29,7 @@ final class TransferHistory {
     @ObservationIgnored private var tasks: [UUID: URLSessionTask] = [:]
     @ObservationIgnored private var observations: [UUID: NSKeyValueObservation] = [:]
     @ObservationIgnored private var cancelledByUser = Set<UUID>()
+    @ObservationIgnored private var measurements: [UUID: TransferMeasurement] = [:]
     private(set) var records: [TransferRecord] = []
     private(set) var storageError: String?
 
@@ -54,6 +64,7 @@ final class TransferHistory {
         observations[id]?.invalidate()
         observations.removeValue(forKey: id)
         tasks.removeValue(forKey: id)
+        measurements.removeValue(forKey: id)
         guard let index = records.firstIndex(where: { $0.id == id }) else { return }
         let userCancelled = cancelledByUser.remove(id) != nil
         let networkError = error as NSError?
@@ -71,10 +82,15 @@ final class TransferHistory {
 
     func bind(_ task: URLSessionTask, to id: UUID) {
         tasks[id] = task
+        measurements[id] = TransferMeasurement(
+            sampleDate: Date(),
+            sampleBytes: task.progress.completedUnitCount,
+            lastUpdate: .distantPast
+        )
         if let index = records.firstIndex(where: { $0.id == id }) {
             records[index].progress = nil
         }
-        observations[id] = task.progress.observe(\.fractionCompleted, options: [.new]) {
+        observations[id] = task.progress.observe(\.completedUnitCount, options: [.new]) {
             [weak self] progress, _ in
             let completed = progress.completedUnitCount
             let total = progress.totalUnitCount
@@ -94,6 +110,7 @@ final class TransferHistory {
               let index = records.firstIndex(where: { $0.id == id }) else { return }
         task.suspend()
         records[index].status = "paused"
+        records[index].bytesPerSecond = nil
         persist()
     }
 
@@ -102,6 +119,11 @@ final class TransferHistory {
               let index = records.firstIndex(where: { $0.id == id }) else { return }
         task.resume()
         records[index].status = "active"
+        measurements[id] = TransferMeasurement(
+            sampleDate: Date(),
+            sampleBytes: task.progress.completedUnitCount,
+            lastUpdate: .distantPast
+        )
         persist()
     }
 
@@ -113,8 +135,25 @@ final class TransferHistory {
     }
 
     private func updateProgress(_ id: UUID, completed: Int64, total: Int64) {
-        guard total > 0, let index = records.firstIndex(where: { $0.id == id }) else { return }
-        records[index].progress = min(max(Double(completed) / Double(total), 0), 1)
+        guard let index = records.firstIndex(where: { $0.id == id }),
+              var measurement = measurements[id] else { return }
+        let now = Date()
+        guard now.timeIntervalSince(measurement.lastUpdate) >= 0.25 || completed == total else {
+            return
+        }
+        measurement.lastUpdate = now
+        records[index].completedBytes = max(completed, 0)
+        if total > 0 {
+            records[index].totalBytes = total
+            records[index].progress = min(max(Double(completed) / Double(total), 0), 1)
+        }
+        let elapsed = now.timeIntervalSince(measurement.sampleDate)
+        if elapsed >= 1 && completed >= measurement.sampleBytes {
+            records[index].bytesPerSecond = Double(completed - measurement.sampleBytes) / elapsed
+            measurement.sampleDate = now
+            measurement.sampleBytes = completed
+        }
+        measurements[id] = measurement
     }
 
     private func persist() {
