@@ -55,8 +55,12 @@ final class TransferHistory {
         observations.removeValue(forKey: id)
         tasks.removeValue(forKey: id)
         guard let index = records.firstIndex(where: { $0.id == id }) else { return }
-        if cancelledByUser.remove(id) != nil {
-            records[index].status = "cancelled"
+        let userCancelled = cancelledByUser.remove(id) != nil
+        let networkError = error as NSError?
+        let wasCancelled = networkError?.domain == NSURLErrorDomain
+            && networkError?.code == NSURLErrorCancelled
+        if wasCancelled {
+            records[index].status = userCancelled ? "cancelled" : "interrupted"
             records[index].error = nil
         } else {
             records[index].status = error == nil ? "completed" : "failed"
@@ -80,7 +84,10 @@ final class TransferHistory {
         }
     }
 
-    func canControl(_ id: UUID) -> Bool { tasks[id] != nil }
+    func canControl(_ id: UUID) -> Bool {
+        guard let task = tasks[id] else { return false }
+        return task.state == .running || task.state == .suspended
+    }
 
     func pause(_ id: UUID) {
         guard let task = tasks[id], task.state == .running,
@@ -99,7 +106,8 @@ final class TransferHistory {
     }
 
     func cancel(_ id: UUID, byUser: Bool) {
-        guard let task = tasks[id] else { return }
+        guard let task = tasks[id],
+              task.state == .running || task.state == .suspended else { return }
         if byUser { cancelledByUser.insert(id) }
         task.cancel()
     }

@@ -380,7 +380,7 @@ final class CloudConnection {
     func saveToPhotoLibrary(_ file: CloudFile, isVideo: Bool) async throws {
         let transfer = transfers.start(name: file.name, direction: "NAS → Телефон")
         do {
-            try await importToPhotoLibrary(file, isVideo: isVideo)
+            try await importToPhotoLibrary(file, isVideo: isVideo, transfer: transfer)
             transfers.finish(transfer)
         } catch {
             transfers.finish(transfer, error: error)
@@ -388,13 +388,16 @@ final class CloudConnection {
         }
     }
 
-    private func importToPhotoLibrary(_ file: CloudFile, isVideo: Bool) async throws {
+    private func importToPhotoLibrary(
+        _ file: CloudFile, isVideo: Bool, transfer: UUID
+    ) async throws {
         guard let url = mediaURL(for: file) else { throw ConnectionError.invalidAddress }
         let permission = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard permission == .authorized || permission == .limited else {
             throw ConnectionError.server("Нет разрешения на сохранение в медиатеку")
         }
-        let (download, response) = try await session.download(from: url)
+        let (download, response) = try await downloadTracked(url, transfer: transfer)
+        defer { removeTemporaryFile(download) }
         try validate(response, data: Data())
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString)
@@ -433,7 +436,7 @@ final class CloudConnection {
     func downloadFile(_ file: CloudFile) async throws -> URL {
         let transfer = transfers.start(name: file.name, direction: "NAS → Телефон")
         do {
-            let url = try await downloadToOffline(file)
+            let url = try await downloadToOffline(file, transfer: transfer)
             transfers.finish(transfer)
             return url
         } catch {
@@ -442,10 +445,11 @@ final class CloudConnection {
         }
     }
 
-    private func downloadToOffline(_ file: CloudFile) async throws -> URL {
+    private func downloadToOffline(_ file: CloudFile, transfer: UUID) async throws -> URL {
         guard let url = mediaURL(for: file) else { throw ConnectionError.invalidAddress }
         let destination = try offlineURL(for: file)
-        let (download, response) = try await session.download(from: url)
+        let (download, response) = try await downloadTracked(url, transfer: transfer)
+        defer { removeTemporaryFile(download) }
         try validate(response, data: Data())
         let directory = destination.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -565,6 +569,31 @@ final class CloudConnection {
                         return
                     }
                     continuation.resume(returning: (data, response))
+                }
+                transfers.bind(task, to: transfer)
+                if Task.isCancelled { task.cancel() }
+                else { task.resume() }
+            }
+        } onCancel: {
+            Task { @MainActor in self.transfers.cancel(transfer, byUser: false) }
+        }
+    }
+
+    private func downloadTracked(_ url: URL, transfer: UUID) async throws -> (URL, URLResponse) {
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let task = session.downloadTask(with: url) { location, response, error in
+                    if let error { continuation.resume(throwing: error); return }
+                    guard let location, let response else {
+                        continuation.resume(throwing: ConnectionError.server("Нет ответа сервера"))
+                        return
+                    }
+                    let temporary = FileManager.default.temporaryDirectory
+                        .appendingPathComponent(UUID().uuidString)
+                    do {
+                        try FileManager.default.moveItem(at: location, to: temporary)
+                        continuation.resume(returning: (temporary, response))
+                    } catch { continuation.resume(throwing: error) }
                 }
                 transfers.bind(task, to: transfer)
                 if Task.isCancelled { task.cancel() }

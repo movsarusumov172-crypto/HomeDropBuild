@@ -190,4 +190,22 @@ final class CloudConnectionAPITests: XCTestCase {
         XCTAssertLessThanOrEqual(thumbnail.size.width, 400)
         XCTAssertLessThanOrEqual(thumbnail.size.height, 400)
     }
+
+    func testDownloadsOfflineFileAndRecordsCompletion() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FakeServer.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        FakeServer.imageData = Data("sample content".utf8)
+        let connection = CloudConnection(session: session, uploadSession: session)
+        connection.address = "http://example.test:8090"
+        let file = CloudFile(
+            name: "\(UUID().uuidString).png", size: Int64(FakeServer.imageData.count),
+            modifiedAtMs: 1, url: "/media/photo/sample.png"
+        )
+        let downloaded = try await connection.downloadFile(file)
+        defer { removeTemporaryDirectory(downloaded.deletingLastPathComponent()) }
+        XCTAssertEqual(try Data(contentsOf: downloaded), FakeServer.imageData)
+        XCTAssertEqual(connection.transfers.records.first?.status, "completed")
+    }
 }
