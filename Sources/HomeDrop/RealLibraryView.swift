@@ -127,7 +127,9 @@ struct CloudLibraryView: View {
             if loading {
                 ProgressView("Загрузка медиатеки")
             } else if let error {
-                ContentUnavailableView("Не удалось загрузить медиатеку", systemImage: "wifi.slash") {
+                ContentUnavailableView {
+                    Label("Не удалось загрузить медиатеку", systemImage: "wifi.slash")
+                } description: {
                     Text(error)
                 }
             } else if files.isEmpty {

@@ -39,7 +39,7 @@ final class CloudConnection {
     var errorMessage: String?
     var isConnected = false
 
-    private var baseURL: URL? {
+    static func validatedServerURL(_ address: String) -> URL? {
         guard let components = URLComponents(string: address),
               ["http", "https"].contains(components.scheme?.lowercased() ?? ""),
               components.host != nil,
@@ -52,6 +52,8 @@ final class CloudConnection {
         }
         return components.url
     }
+
+    private var baseURL: URL? { Self.validatedServerURL(address) }
 
     func connect() async {
         do {

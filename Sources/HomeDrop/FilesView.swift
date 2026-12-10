@@ -14,7 +14,9 @@ struct FilesView: View {
             } else if loading {
                 ProgressView("Загрузка файлов")
             } else if let error {
-                ContentUnavailableView("Не удалось загрузить файлы", systemImage: "folder") {
+                ContentUnavailableView {
+                    Label("Не удалось загрузить файлы", systemImage: "folder")
+                } description: {
                     Text(error)
                 }
             } else if files.isEmpty {

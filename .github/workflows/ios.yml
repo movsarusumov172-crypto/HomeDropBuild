@@ -20,6 +20,14 @@ jobs:
             -destination 'generic/platform=iOS' \
             -derivedDataPath build/DerivedData \
             CODE_SIGNING_ALLOWED=NO
+      - name: Run unit tests
+        run: |
+          xcodebuild test \
+            -project HomeDrop.xcodeproj \
+            -scheme HomeDrop \
+            -destination 'platform=iOS Simulator,name=iPhone 17' \
+            -derivedDataPath build/TestDerivedData \
+            CODE_SIGNING_ALLOWED=NO
       - name: Package unsigned IPA
         run: |
           mkdir -p build/ipa/Payload

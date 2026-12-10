@@ -1,5 +1,12 @@
 import SwiftUI
 
+enum StorageSpace: String, CaseIterable, Identifiable {
+    case nas = "NAS"
+    case phone = "Телефон"
+
+    var id: String { rawValue }
+}
+
 private enum AppTab: Hashable {
     case albums, library, files, settings
 }
