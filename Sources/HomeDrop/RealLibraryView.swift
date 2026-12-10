@@ -48,7 +48,7 @@ struct PhoneLibraryView: View {
     @State private var openedAsset: OpenPhoneAsset?
     private var columns: [GridItem] { GalleryGrid.items(columnCount) }
 
-    var body: some View {
+    private var galleryContent: some View {
         Group {
             if authorization == .authorized || authorization == .limited {
                 ScrollView {
@@ -90,6 +90,10 @@ struct PhoneLibraryView: View {
                 }
             }
         }
+    }
+
+    private var galleryWithControls: some View {
+        galleryContent
         .searchable(text: $search, prompt: "Имя файла")
         .onChange(of: groupingName) { _, _ in rebuildSections() }
         .overlay {
@@ -150,6 +154,10 @@ struct PhoneLibraryView: View {
                 .background(.regularMaterial)
             }
         }
+    }
+
+    var body: some View {
+        galleryWithControls
         .task {
             authorization = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
             guard authorization == .authorized || authorization == .limited else { return }
@@ -724,7 +732,7 @@ struct CloudLibraryView: View {
     @State private var openedMedia: CloudMedia?
     private var columns: [GridItem] { GalleryGrid.items(columnCount) }
 
-    var body: some View {
+    private var galleryContent: some View {
         Group {
             if loading && files.isEmpty {
                 ProgressView("Загрузка медиатеки")
@@ -780,6 +788,10 @@ struct CloudLibraryView: View {
                 .refreshable { await load() }
             }
         }
+    }
+
+    private var galleryWithControls: some View {
+        galleryContent
         .searchable(text: $search, prompt: "Поиск фото и видео")
         .onChange(of: search) { _, _ in updateSearchResults() }
         .onChange(of: groupingName) { _, _ in rebuildSections() }
@@ -836,6 +848,10 @@ struct CloudLibraryView: View {
                 .background(.regularMaterial)
             }
         }
+    }
+
+    var body: some View {
+        galleryWithControls
         .task(id: libraryRevision) {
             await load()
         }
