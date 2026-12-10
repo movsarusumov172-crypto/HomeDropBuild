@@ -252,6 +252,15 @@ final class CloudConnection {
         mediaRevision += 1
     }
 
+    func moveFile(source: String, destination: String) async throws {
+        let body = try JSONEncoder().encode(
+            CopyFileOperation(source: source, destination: destination)
+        )
+        let response: OperationResult = try await request(path: "/api/files/move", body: body)
+        guard response.ok else { throw ConnectionError.server("Не удалось переместить файл") }
+        mediaRevision += 1
+    }
+
     func albums() async throws -> [CloudAlbum] {
         let response: CloudAlbums = try await request(path: "/api/albums")
         return response.albums

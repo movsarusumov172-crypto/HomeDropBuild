@@ -44,6 +44,8 @@ private final class FakeServer: URLProtocol {
             else { responseBody = #"{"ok":true}"# }
         case "/api/files/copy":
             responseBody = #"{"ok":true}"#
+        case "/api/files/move":
+            responseBody = #"{"ok":true}"#
         default:
             responseBody = "{}"
         }
@@ -160,7 +162,8 @@ final class CloudConnectionAPITests: XCTestCase {
         let folders = try await connection.folders()
         try await connection.createFolder(path: "Документы")
         try await connection.copyFile(source: "a.txt", destination: "Документы/b.txt")
+        try await connection.moveFile(source: "a.txt", destination: "Документы/c.txt")
         XCTAssertEqual(folders, ["Документы"])
-        XCTAssertEqual(connection.mediaRevision, 2)
+        XCTAssertEqual(connection.mediaRevision, 3)
     }
 }

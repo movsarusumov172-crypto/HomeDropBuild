@@ -44,7 +44,7 @@ struct FilesView: View {
                     Text(error)
                 }
             } else {
-                CloudFilesList(files: files, folders: folders, path: "")
+                CloudFilesList(files: $files, folders: $folders, path: "")
                     .refreshable { await load() }
             }
         }
@@ -166,8 +166,8 @@ struct OfflineFilesView: View {
 }
 
 struct CloudFilesList: View {
-    let files: [CloudFile]
-    let folders: [String]
+    @Binding var files: [CloudFile]
+    @Binding var folders: [String]
     let path: String
     @Environment(CloudConnection.self) private var connection
     @State private var search = ""
@@ -210,7 +210,7 @@ struct CloudFilesList: View {
             ForEach(childFolders, id: \.self) { folder in
                 NavigationLink {
                     CloudFilesList(
-                        files: files, folders: folders,
+                        files: $files, folders: $folders,
                         path: path.isEmpty ? folder : "\(path)/\(folder)"
                     )
                         .navigationTitle(folder)
@@ -219,6 +219,7 @@ struct CloudFilesList: View {
             ForEach(children) { file in CloudFileRow(file: file) }
         }
         .searchable(text: $search, prompt: "Поиск в папке")
+        .task(id: connection.mediaRevision) { await reload() }
         .toolbar { Button("Создать папку", systemImage: "folder.badge.plus") { creating = true } }
         .alert("Новая папка", isPresented: $creating) {
             TextField("Название", text: $folderName)
@@ -235,6 +236,15 @@ struct CloudFilesList: View {
             error = nil
         } catch { self.error = error.localizedDescription }
     }
+
+    private func reload() async {
+        do {
+            async let loadedFiles = connection.files(kind: "file")
+            async let loadedFolders = connection.folders()
+            (files, folders) = try await (loadedFiles, loadedFolders)
+            error = nil
+        } catch { self.error = error.localizedDescription }
+    }
 }
 
 struct CloudFileRow: View {
@@ -247,6 +257,8 @@ struct CloudFileRow: View {
     @State private var confirmingDelete = false
     @State private var copying = false
     @State private var copyPath = ""
+    @State private var moving = false
+    @State private var movePath = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -271,6 +283,10 @@ struct CloudFileRow: View {
                 copyPath = file.name
                 copying = true
             }
+            Button("Переместить или переименовать") {
+                movePath = file.name
+                moving = true
+            }
             Button("Переместить в недавно удалённые", role: .destructive) {
                 confirmingDelete = true
             }
@@ -285,6 +301,18 @@ struct CloudFileRow: View {
             }
             Button("Отмена", role: .cancel) {}
         } message: { Text("Укажите имя или путь внутри раздела файлов NAS.") }
+        .alert("Переместить файл", isPresented: $moving) {
+            TextField("Новый путь", text: $movePath)
+            Button("Переместить") {
+                Task {
+                    do { try await connection.moveFile(source: file.name, destination: movePath) }
+                    catch { self.error = error.localizedDescription }
+                }
+            }
+            Button("Отмена", role: .cancel) {}
+        } message: {
+            Text("После проверки копии прежняя версия останется в недавно удалённых.")
+        }
         .alert("Переместить файл в недавно удалённые?", isPresented: $confirmingDelete) {
             Button("Переместить", role: .destructive) {
                 Task {
