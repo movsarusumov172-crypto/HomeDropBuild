@@ -203,7 +203,7 @@ struct PhoneAlbumDetailView: View {
             LazyVGrid(columns: columns, spacing: 2) {
                 ForEach(assets, id: \.localIdentifier) { asset in
                     NavigationLink {
-                        PhonePhotoView(asset: asset)
+                        PhonePhotoView(asset: asset, assets: assets)
                     } label: {
                         PhoneThumbnail(asset: asset, size: 400)
                     }

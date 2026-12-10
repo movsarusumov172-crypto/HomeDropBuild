@@ -49,7 +49,7 @@ struct PhoneLibraryView: View {
                                 .buttonStyle(.plain)
                             } else {
                                 NavigationLink {
-                                    PhonePhotoView(asset: asset)
+                                    PhonePhotoView(asset: asset, assets: filteredAssets)
                                 } label: {
                                     PhoneThumbnail(asset: asset, size: 400)
                                 }
@@ -228,53 +228,64 @@ struct SquareMediaFrame<Content: View>: View {
 }
 
 struct PhonePhotoView: View {
-    let asset: PHAsset
+    let assets: [PHAsset]
+    @State private var asset: PHAsset
+    @State private var selection: String
     @Environment(\.dismiss) private var dismiss
     @Environment(MediaBackup.self) private var backup
-    @State private var player: AVPlayer?
     @State private var transferMessage: String?
     @State private var transferring = false
     @State private var confirmingDelete = false
     @State private var favorite = false
     @State private var favoriteChanging = false
+    @State private var favoriteOverrides: [String: Bool] = [:]
     @State private var showingInfo = false
+    @State private var controlsVisible = true
+
+    init(asset: PHAsset, assets: [PHAsset]) {
+        self.assets = assets
+        _asset = State(initialValue: asset)
+        _selection = State(initialValue: asset.localIdentifier)
+    }
 
     var body: some View {
         VStack {
-            Spacer()
-            if asset.mediaType == .video {
-                if let player {
-                    VideoPlayer(player: player)
-                        .aspectRatio(1, contentMode: .fit)
-                } else {
-                    ProgressView("Загрузка видео")
-                }
-            } else {
-                PhoneOriginalView(asset: asset)
-            }
-            Spacer()
-            if let date = asset.creationDate {
-                Text(date, format: .dateTime.day().month().year())
-                    .foregroundStyle(.secondary)
-            }
-            Button("Отправить на NAS") {
-                transferring = true
-                Task {
-                    do {
-                        try await backup.uploadSelected(asset: asset)
-                        transferMessage = "Материал отправлен на NAS."
-                    } catch {
-                        transferMessage = "Не удалось отправить: \(error.localizedDescription)"
+            TabView(selection: $selection) {
+                ForEach(assets, id: \.localIdentifier) { item in
+                    PhoneMediaPage(asset: item) {
+                        withAnimation { controlsVisible.toggle() }
                     }
-                    transferring = false
+                    .tag(item.localIdentifier)
                 }
             }
-            .disabled(transferring || backup.isRunning)
-            .homeDropActionStyle()
-            if let transferMessage { Text(transferMessage).font(.footnote) }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            if controlsVisible {
+                if let date = asset.creationDate {
+                    Text(date, format: .dateTime.day().month().year())
+                        .foregroundStyle(.secondary)
+                }
+                Button("Отправить на NAS") {
+                    let target = asset
+                    transferring = true
+                    Task {
+                        do {
+                            try await backup.uploadSelected(asset: target)
+                            transferMessage = "Материал отправлен на NAS."
+                        } catch {
+                            transferMessage = "Не удалось отправить: \(error.localizedDescription)"
+                        }
+                        transferring = false
+                    }
+                }
+                .disabled(transferring || backup.isRunning)
+                .homeDropActionStyle()
+                if let transferMessage { Text(transferMessage).font(.footnote) }
+            }
         }
         .navigationTitle("На телефоне")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(controlsVisible ? .visible : .hidden, for: .navigationBar)
+        .toolbar(.hidden, for: .tabBar)
         .toolbar {
             Button("Информация", systemImage: "info.circle") { showingInfo = true }
             Button(favorite ? "Убрать из избранного" : "В избранное",
@@ -305,6 +316,55 @@ struct PhonePhotoView: View {
         } message: { Text("Копия на NAS не удалится.") }
         .onAppear {
             favorite = asset.isFavorite
+        }
+        .onChange(of: selection) { _, selected in
+            guard let next = assets.first(where: { $0.localIdentifier == selected }) else {
+                transferMessage = "Не удалось открыть выбранный материал"
+                return
+            }
+            asset = next
+            favorite = favoriteOverrides[next.localIdentifier] ?? next.isFavorite
+            transferMessage = nil
+        }
+    }
+
+    private func toggleFavorite() async {
+        guard !favoriteChanging else { return }
+        favoriteChanging = true
+        defer { favoriteChanging = false }
+        let target = asset
+        let wanted = !favorite
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                PHAssetChangeRequest(for: target).isFavorite = wanted
+            }
+            let result = PHAsset.fetchAssets(
+                withLocalIdentifiers: [target.localIdentifier], options: nil
+            )
+            guard let updated = result.firstObject, updated.isFavorite == wanted else {
+                throw ConnectionError.server("Не удалось изменить избранное")
+            }
+            favoriteOverrides[target.localIdentifier] = updated.isFavorite
+            if selection == target.localIdentifier { favorite = updated.isFavorite }
+        } catch { transferMessage = error.localizedDescription }
+    }
+}
+
+struct PhoneMediaPage: View {
+    let asset: PHAsset
+    let toggleControls: () -> Void
+    @State private var player: AVPlayer?
+
+    var body: some View {
+        Group {
+            if asset.mediaType == .video {
+                if let player { VideoPlayer(player: player) }
+                else { ProgressView("Загрузка видео") }
+            } else {
+                PhoneOriginalView(asset: asset).onTapGesture(perform: toggleControls)
+            }
+        }
+        .onAppear {
             guard asset.mediaType == .video else { return }
             let options = PHVideoRequestOptions()
             options.isNetworkAccessAllowed = true
@@ -315,25 +375,6 @@ struct PhonePhotoView: View {
             }
         }
         .onDisappear { player?.pause() }
-    }
-
-    private func toggleFavorite() async {
-        guard !favoriteChanging else { return }
-        favoriteChanging = true
-        defer { favoriteChanging = false }
-        let wanted = !favorite
-        do {
-            try await PHPhotoLibrary.shared().performChanges {
-                PHAssetChangeRequest(for: asset).isFavorite = wanted
-            }
-            let result = PHAsset.fetchAssets(
-                withLocalIdentifiers: [asset.localIdentifier], options: nil
-            )
-            guard let updated = result.firstObject, updated.isFavorite == wanted else {
-                throw ConnectionError.server("Не удалось изменить избранное")
-            }
-            favorite = updated.isFavorite
-        } catch { transferMessage = error.localizedDescription }
     }
 }
 
@@ -426,7 +467,7 @@ struct CloudLibraryView: View {
                                 .buttonStyle(.plain)
                             } else {
                                 NavigationLink {
-                                    CloudPhotoView(media: media)
+                                    CloudPhotoView(media: media, items: filteredFiles)
                                 } label: {
                                     CloudThumbnail(media: media)
                                 }
@@ -648,10 +689,11 @@ private func formatMediaDuration(_ duration: TimeInterval) -> String {
 }
 
 struct CloudPhotoView: View {
-    let media: CloudMedia
+    let items: [CloudMedia]
+    @State private var media: CloudMedia
+    @State private var selection: String
     @Environment(\.dismiss) private var dismiss
     @Environment(CloudConnection.self) private var connection
-    @State private var player: AVPlayer?
     @State private var saving = false
     @State private var message: String?
     @State private var savingOffline = false
@@ -659,52 +701,65 @@ struct CloudPhotoView: View {
     @State private var favorite = false
     @State private var favoriteChanging = false
     @State private var showingInfo = false
+    @State private var controlsVisible = true
+
+    init(media: CloudMedia, items: [CloudMedia]) {
+        self.items = items
+        _media = State(initialValue: media)
+        _selection = State(initialValue: media.id)
+    }
 
     var body: some View {
         VStack {
-            Spacer()
-            if media.isVideo, let player {
-                VideoPlayer(player: player).aspectRatio(1, contentMode: .fit)
-            } else {
-                AsyncImage(url: connection.mediaURL(for: media.file)) { image in
-                    image.resizable().scaledToFit()
-                } placeholder: {
-                    ProgressView("Загрузка")
-                }
-            }
-            Spacer()
-            Text(media.file.name).font(.footnote).foregroundStyle(.secondary)
-            Button("Сохранить на телефон") {
-                saving = true
-                Task {
-                    do {
-                        try await connection.saveToPhotoLibrary(media.file, isVideo: media.isVideo)
-                        message = "Сохранено в медиатеку."
-                    } catch {
-                        message = "Не удалось сохранить: \(error.localizedDescription)"
+            TabView(selection: $selection) {
+                ForEach(items) { item in
+                    CloudMediaPage(media: item) {
+                        withAnimation { controlsVisible.toggle() }
                     }
-                    saving = false
+                    .tag(item.id)
                 }
             }
-            .disabled(saving)
-            .homeDropActionStyle()
-            Button("Сохранить для офлайна") {
-                savingOffline = true
-                Task {
-                    do {
-                        _ = try await connection.downloadFile(media.file)
-                        message = "Копия доступна в разделе «Файлы» → «Телефон»."
-                    } catch {
-                        message = "Не удалось сохранить копию: \(error.localizedDescription)"
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            if controlsVisible {
+                Text(media.file.name).font(.footnote).foregroundStyle(.secondary)
+                Button("Сохранить на телефон") {
+                    let target = media
+                    saving = true
+                    Task {
+                        do {
+                            try await connection.saveToPhotoLibrary(
+                                target.file, isVideo: target.isVideo
+                            )
+                            message = "Сохранено в медиатеку."
+                        } catch {
+                            message = "Не удалось сохранить: \(error.localizedDescription)"
+                        }
+                        saving = false
                     }
-                    savingOffline = false
                 }
+                .disabled(saving)
+                .homeDropActionStyle()
+                Button("Сохранить для офлайна") {
+                    let target = media
+                    savingOffline = true
+                    Task {
+                        do {
+                            _ = try await connection.downloadFile(target.file)
+                            message = "Копия доступна в разделе «Файлы» → «Телефон»."
+                        } catch {
+                            message = "Не удалось сохранить копию: \(error.localizedDescription)"
+                        }
+                        savingOffline = false
+                    }
+                }
+                .disabled(savingOffline)
+                if let message { Text(message).font(.footnote) }
             }
-            .disabled(savingOffline)
-            if let message { Text(message).font(.footnote) }
         }
         .navigationTitle("NAS")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(controlsVisible ? .visible : .hidden, for: .navigationBar)
+        .toolbar(.hidden, for: .tabBar)
         .toolbar {
             Button("Информация", systemImage: "info.circle") { showingInfo = true }
             if media.file.url.hasPrefix("/media/") {
@@ -736,19 +791,25 @@ struct CloudPhotoView: View {
         } message: {
             Text("Копия на телефоне не удалится. Автобэкап может загрузить её снова.")
         }
-        .onAppear {
-            if media.isVideo, let url = connection.mediaURL(for: media.file) {
-                player = AVPlayer(url: url)
+        .onChange(of: selection) { _, selected in
+            guard let next = items.first(where: { $0.id == selected }) else {
+                message = "Не удалось открыть выбранный материал"
+                return
             }
+            media = next
+            favorite = false
+            message = nil
         }
-        .task {
+        .task(id: media.id) {
             guard media.file.url.hasPrefix("/media/") else { return }
             do {
                 let items = try await connection.favorites()
+                guard !Task.isCancelled else { return }
                 favorite = items.contains(favoriteItem)
-            } catch { message = error.localizedDescription }
+            } catch {
+                if !Task.isCancelled { message = error.localizedDescription }
+            }
         }
-        .onDisappear { player?.pause() }
     }
 
     private var favoriteItem: CloudAlbumItem {
@@ -759,9 +820,45 @@ struct CloudPhotoView: View {
         guard !favoriteChanging else { return }
         favoriteChanging = true
         defer { favoriteChanging = false }
+        let target = media
         do {
-            let items = try await connection.toggleFavorite(media.file, isVideo: media.isVideo)
-            favorite = items.contains(favoriteItem)
+            let result = try await connection.toggleFavorite(target.file, isVideo: target.isVideo)
+            let item = CloudAlbumItem(
+                kind: target.isVideo ? "video" : "photo", name: target.file.name
+            )
+            if selection == target.id { favorite = result.contains(item) }
         } catch { message = error.localizedDescription }
+    }
+}
+
+struct CloudMediaPage: View {
+    let media: CloudMedia
+    let toggleControls: () -> Void
+    @Environment(CloudConnection.self) private var connection
+    @State private var player: AVPlayer?
+    @State private var scale: CGFloat = 1
+
+    var body: some View {
+        Group {
+            if media.isVideo {
+                if let player { VideoPlayer(player: player) }
+                else { ProgressView("Загрузка видео") }
+            } else {
+                AsyncImage(url: connection.mediaURL(for: media.file)) { image in
+                    image.resizable()
+                        .scaledToFit()
+                        .scaleEffect(scale)
+                        .gesture(MagnificationGesture().onChanged { scale = max(1, $0) })
+                        .clipped()
+                } placeholder: { ProgressView("Загрузка") }
+                .onTapGesture(perform: toggleControls)
+            }
+        }
+        .onAppear {
+            if media.isVideo, let url = connection.mediaURL(for: media.file) {
+                player = AVPlayer(url: url)
+            }
+        }
+        .onDisappear { player?.pause() }
     }
 }

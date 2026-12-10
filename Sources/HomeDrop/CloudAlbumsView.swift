@@ -162,7 +162,7 @@ struct CloudAlbumDetailView: View {
             if let error { Text(error).foregroundStyle(.red).padding() }
             LazyVGrid(columns: columns, spacing: 2) {
                 ForEach(albumMedia) { item in
-                    NavigationLink { CloudPhotoView(media: item) } label: {
+                    NavigationLink { CloudPhotoView(media: item, items: albumMedia) } label: {
                         CloudThumbnail(media: item)
                     }
                         .buttonStyle(.plain)
