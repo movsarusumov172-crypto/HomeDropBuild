@@ -138,9 +138,11 @@ final class CloudConnection {
     private let maximumOfflineCopies = 10_000
     private let session: URLSession
     private let uploadSession: URLSession
+    private let useBackgroundUploads: Bool
 
     init(session: URLSession = .shared, uploadSession: URLSession? = nil) {
         self.session = session
+        self.useBackgroundUploads = uploadSession == nil
         if let uploadSession {
             self.uploadSession = uploadSession
             return
@@ -570,18 +572,20 @@ final class CloudConnection {
         return try await sendFile(
             at: url, baseURL: baseURL, encodedName: name,
             contentType: values.contentType?.preferredMIMEType ?? "application/octet-stream",
-            modifiedAt: values.contentModificationDate
+            modifiedAt: values.contentModificationDate, background: useBackgroundUploads
         )
     }
 
     private func sendFile(
-        at url: URL, baseURL: URL, encodedName: String, contentType: String, modifiedAt: Date?
+        at url: URL, baseURL: URL, encodedName: String, contentType: String, modifiedAt: Date?,
+        background: Bool = false
     ) async throws -> UploadedFile {
         let transfer = transfers.start(name: url.lastPathComponent, direction: "Телефон → NAS")
         do {
             let saved = try await performUpload(
                 at: url, baseURL: baseURL, encodedName: encodedName,
-                contentType: contentType, modifiedAt: modifiedAt, transfer: transfer
+                contentType: contentType, modifiedAt: modifiedAt, transfer: transfer,
+                background: background
             )
             transfers.finish(transfer)
             return saved
@@ -593,7 +597,7 @@ final class CloudConnection {
 
     private func performUpload(
         at url: URL, baseURL: URL, encodedName: String, contentType: String,
-        modifiedAt: Date?, transfer: UUID
+        modifiedAt: Date?, transfer: UUID, background: Bool
     ) async throws -> UploadedFile {
         var upload = URLRequest(url: baseURL.appendingPathComponent("api/upload"))
         upload.httpMethod = "POST"
@@ -603,7 +607,18 @@ final class CloudConnection {
             upload.setValue(String(Int64(date.timeIntervalSince1970 * 1000)),
                             forHTTPHeaderField: "X-File-Modified")
         }
-        let (data, response) = try await uploadTracked(upload, file: url, transfer: transfer)
+        let (data, response): (Data, URLResponse)
+        if background {
+            (data, response) = try await withTaskCancellationHandler {
+                try await BackgroundUploader.shared.upload(request: upload, file: url) { task in
+                    transfers.bind(task, to: transfer)
+                }
+            } onCancel: {
+                Task { @MainActor in self.transfers.cancel(transfer, byUser: false) }
+            }
+        } else {
+            (data, response) = try await uploadTracked(upload, file: url, transfer: transfer)
+        }
         try validate(response, data: data)
         let saved = try JSONDecoder().decode(SavedUpload.self, from: data)
         guard ["photo", "video", "file"].contains(saved.kind), !saved.name.isEmpty else {

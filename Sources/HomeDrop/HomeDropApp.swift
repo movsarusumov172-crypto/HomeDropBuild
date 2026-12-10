@@ -3,6 +3,7 @@ import SwiftUI
 
 @main
 struct HomeDropApp: App {
+    @UIApplicationDelegateAdaptor(HomeDropAppDelegate.self) private var appDelegate
     @AppStorage("appearance") private var appearance = "system"
     @Environment(\.scenePhase) private var scenePhase
     @State private var connection: CloudConnection
@@ -10,6 +11,7 @@ struct HomeDropApp: App {
     @State private var appLock = AppLock()
 
     init() {
+        BackgroundUploader.shared.restore()
         let connection = CloudConnection()
         let backup = MediaBackup(connection: connection)
         _connection = State(initialValue: connection)
