@@ -10,4 +10,21 @@ final class GalleryGridTests: XCTestCase {
         XCTAssertEqual(GalleryGrid.adjustedColumns(6, magnification: 0.6), 6)
         XCTAssertEqual(GalleryGrid.adjustedColumns(3, magnification: 1), 3)
     }
+
+    func testGroupsDatesWithoutLosingUndatedItems() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let january = try XCTUnwrap(calendar.date(
+            from: DateComponents(year: 2026, month: 1, day: 4)
+        ))
+        let february = try XCTUnwrap(calendar.date(
+            from: DateComponents(year: 2026, month: 2, day: 4)
+        ))
+        let dates: [Date?] = [january, february, nil]
+        let months = gallerySections(dates, grouping: .months, calendar: calendar) { $0 }
+        let years = gallerySections(dates, grouping: .years, calendar: calendar) { $0 }
+        XCTAssertEqual(months.count, 3)
+        XCTAssertEqual(years.count, 2)
+        XCTAssertEqual(years.map(\.items.count), [2, 1])
+    }
 }

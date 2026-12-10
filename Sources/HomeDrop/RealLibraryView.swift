@@ -19,6 +19,7 @@ struct LibraryView: View {
 struct PhoneLibraryView: View {
     @Binding var position: String?
     @AppStorage("mediaGridColumns") private var columnCount = GalleryGrid.defaultColumns
+    @AppStorage("mediaGrouping") private var groupingName = GalleryGrouping.all.rawValue
     @Environment(MediaBackup.self) private var backup
     @State private var assets: [PHAsset] = []
     @State private var authorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
@@ -35,26 +36,13 @@ struct PhoneLibraryView: View {
             if authorization == .authorized || authorization == .limited {
                 ScrollView {
                     LazyVGrid(columns: columns, spacing: 2) {
-                        ForEach(filteredAssets, id: \.localIdentifier) { asset in
-                            if selecting {
-                                Button {
-                                    toggle(asset.localIdentifier)
-                                } label: {
-                                    PhoneThumbnail(asset: asset, size: 400)
-                                        .overlay(alignment: .bottomTrailing) {
-                                            SelectionMark(
-                                                selected: selected.contains(asset.localIdentifier)
-                                            )
-                                        }
+                        ForEach(sections) { section in
+                            Section {
+                                ForEach(section.items, id: \.localIdentifier) { asset in
+                                    phoneTile(asset)
                                 }
-                                .buttonStyle(.plain)
-                            } else {
-                                NavigationLink {
-                                    PhonePhotoView(asset: asset, assets: filteredAssets)
-                                } label: {
-                                    PhoneThumbnail(asset: asset, size: 400)
-                                }
-                                .buttonStyle(.plain)
+                            } header: {
+                                if grouping != .all { GallerySectionHeader(title: section.title) }
                             }
                         }
                     }
@@ -80,6 +68,7 @@ struct PhoneLibraryView: View {
         .searchable(text: $search, prompt: "Имя файла")
         .toolbar {
             GridScaleMenu(columns: $columnCount)
+            GalleryGroupingMenu(grouping: $groupingName)
             Button(selecting ? "Готово" : "Выбрать") {
                 selecting.toggle()
                 if !selecting { selected.removeAll() }
@@ -117,6 +106,32 @@ struct PhoneLibraryView: View {
     private var filteredAssets: [PHAsset] {
         guard let searchMatches else { return assets }
         return assets.filter { searchMatches.contains($0.localIdentifier) }
+    }
+
+    private var grouping: GalleryGrouping { GalleryGrouping(rawValue: groupingName) ?? .all }
+
+    private var sections: [GallerySection<PHAsset>] {
+        gallerySections(filteredAssets, grouping: grouping) { $0.creationDate }
+    }
+
+    @ViewBuilder
+    private func phoneTile(_ asset: PHAsset) -> some View {
+        if selecting {
+            Button { toggle(asset.localIdentifier) } label: {
+                PhoneThumbnail(asset: asset, size: 400)
+                    .overlay(alignment: .bottomTrailing) {
+                        SelectionMark(selected: selected.contains(asset.localIdentifier))
+                    }
+            }
+            .buttonStyle(.plain)
+        } else {
+            NavigationLink {
+                PhonePhotoView(asset: asset, assets: filteredAssets)
+            } label: {
+                PhoneThumbnail(asset: asset, size: 400)
+            }
+            .buttonStyle(.plain)
+        }
     }
 
     private func searchAssets() async {
@@ -418,6 +433,7 @@ struct PhoneOriginalView: View {
 struct CloudLibraryView: View {
     @Binding var position: String?
     @AppStorage("mediaGridColumns") private var columnCount = GalleryGrid.defaultColumns
+    @AppStorage("mediaGrouping") private var groupingName = GalleryGrouping.all.rawValue
     @Environment(CloudConnection.self) private var connection
     @State private var files: [CloudMedia] = []
     @State private var error: String?
@@ -457,25 +473,11 @@ struct CloudLibraryView: View {
                             .padding()
                     }
                     LazyVGrid(columns: columns, spacing: 2) {
-                        ForEach(filteredFiles) { media in
-                            if selecting {
-                                Button {
-                                    if selected.contains(media.id) { selected.remove(media.id) }
-                                    else { selected.insert(media.id) }
-                                } label: {
-                                    CloudThumbnail(media: media)
-                                        .overlay(alignment: .bottomTrailing) {
-                                            SelectionMark(selected: selected.contains(media.id))
-                                        }
-                                }
-                                .buttonStyle(.plain)
-                            } else {
-                                NavigationLink {
-                                    CloudPhotoView(media: media, items: filteredFiles)
-                                } label: {
-                                    CloudThumbnail(media: media)
-                                }
-                                .buttonStyle(.plain)
+                        ForEach(sections) { section in
+                            Section {
+                                ForEach(section.items) { media in cloudTile(media) }
+                            } header: {
+                                if grouping != .all { GallerySectionHeader(title: section.title) }
                             }
                         }
                     }
@@ -489,6 +491,7 @@ struct CloudLibraryView: View {
         .searchable(text: $search, prompt: "Поиск фото и видео")
         .toolbar {
             GridScaleMenu(columns: $columnCount)
+            GalleryGroupingMenu(grouping: $groupingName)
             Button(selecting ? "Готово" : "Выбрать") {
                 selecting.toggle()
                 if !selecting { selected.removeAll() }
@@ -521,6 +524,40 @@ struct CloudLibraryView: View {
 
     private var filteredFiles: [CloudMedia] {
         files.filter { search.isEmpty || $0.file.name.localizedCaseInsensitiveContains(search) }
+    }
+
+    private var grouping: GalleryGrouping { GalleryGrouping(rawValue: groupingName) ?? .all }
+
+    private var sections: [GallerySection<CloudMedia>] {
+        gallerySections(filteredFiles, grouping: grouping) { media in
+            let timestamp = media.file.modifiedAtMs / 1000
+            guard timestamp.isFinite, timestamp > 0,
+                  timestamp < Date.distantFuture.timeIntervalSince1970 else { return nil }
+            return Date(timeIntervalSince1970: timestamp)
+        }
+    }
+
+    @ViewBuilder
+    private func cloudTile(_ media: CloudMedia) -> some View {
+        if selecting {
+            Button {
+                if selected.contains(media.id) { selected.remove(media.id) }
+                else { selected.insert(media.id) }
+            } label: {
+                CloudThumbnail(media: media)
+                    .overlay(alignment: .bottomTrailing) {
+                        SelectionMark(selected: selected.contains(media.id))
+                    }
+            }
+            .buttonStyle(.plain)
+        } else {
+            NavigationLink {
+                CloudPhotoView(media: media, items: filteredFiles)
+            } label: {
+                CloudThumbnail(media: media)
+            }
+            .buttonStyle(.plain)
+        }
     }
 
     private func downloadSelection() async {
