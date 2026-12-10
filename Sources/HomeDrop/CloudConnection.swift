@@ -66,6 +66,10 @@ private struct CloudAlbums: Decodable {
     let albums: [CloudAlbum]
 }
 
+private struct FavoritesResponse: Decodable {
+    let items: [CloudAlbumItem]
+}
+
 private struct AlbumOperation: Encodable {
     let action: String
     var id: String?
@@ -217,6 +221,22 @@ final class CloudConnection {
     func albums() async throws -> [CloudAlbum] {
         let response: CloudAlbums = try await request(path: "/api/albums")
         return response.albums
+    }
+
+    func favorites() async throws -> [CloudAlbumItem] {
+        let response: FavoritesResponse = try await request(path: "/api/favorites")
+        return response.items
+    }
+
+    func toggleFavorite(_ file: CloudFile, isVideo: Bool) async throws -> [CloudAlbumItem] {
+        guard file.url.hasPrefix("/media/") else {
+            throw ConnectionError.server("Избранное доступно для основной папки")
+        }
+        let item = CloudAlbumItem(kind: isVideo ? "video" : "photo", name: file.name)
+        let body = try JSONEncoder().encode(item)
+        let response: FavoritesResponse = try await request(path: "/api/favorites", body: body)
+        mediaRevision += 1
+        return response.items
     }
 
     func trash() async throws -> [TrashedFile] {

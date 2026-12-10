@@ -206,6 +206,8 @@ struct PhonePhotoView: View {
     @State private var transferMessage: String?
     @State private var transferring = false
     @State private var confirmingDelete = false
+    @State private var favorite = false
+    @State private var favoriteChanging = false
 
     var body: some View {
         VStack {
@@ -244,6 +246,11 @@ struct PhonePhotoView: View {
         .navigationTitle("На телефоне")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            Button(favorite ? "Убрать из избранного" : "В избранное",
+                   systemImage: favorite ? "heart.fill" : "heart") {
+                Task { await toggleFavorite() }
+            }
+            .disabled(!asset.canPerform(.properties) || favoriteChanging)
             Button("Удалить с телефона", systemImage: "trash", role: .destructive) {
                 confirmingDelete = true
             }
@@ -262,6 +269,7 @@ struct PhonePhotoView: View {
             Button("Отмена", role: .cancel) {}
         } message: { Text("Копия на NAS не удалится.") }
         .onAppear {
+            favorite = asset.isFavorite
             guard asset.mediaType == .video else { return }
             let options = PHVideoRequestOptions()
             options.isNetworkAccessAllowed = true
@@ -272,6 +280,25 @@ struct PhonePhotoView: View {
             }
         }
         .onDisappear { player?.pause() }
+    }
+
+    private func toggleFavorite() async {
+        guard !favoriteChanging else { return }
+        favoriteChanging = true
+        defer { favoriteChanging = false }
+        let wanted = !favorite
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                PHAssetChangeRequest(for: asset)?.isFavorite = wanted
+            }
+            let result = PHAsset.fetchAssets(
+                withLocalIdentifiers: [asset.localIdentifier], options: nil
+            )
+            guard let updated = result.firstObject, updated.isFavorite == wanted else {
+                throw ConnectionError.server("Не удалось изменить избранное")
+            }
+            favorite = updated.isFavorite
+        } catch { transferMessage = error.localizedDescription }
     }
 }
 
@@ -562,6 +589,8 @@ struct CloudPhotoView: View {
     @State private var message: String?
     @State private var savingOffline = false
     @State private var confirmingDelete = false
+    @State private var favorite = false
+    @State private var favoriteChanging = false
 
     var body: some View {
         VStack {
@@ -610,6 +639,11 @@ struct CloudPhotoView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if media.file.url.hasPrefix("/media/") {
+                Button(favorite ? "Убрать из избранного" : "В избранное",
+                       systemImage: favorite ? "heart.fill" : "heart") {
+                    Task { await toggleFavorite() }
+                }
+                .disabled(favoriteChanging)
                 Button("Удалить с NAS", systemImage: "trash", role: .destructive) {
                     confirmingDelete = true
                 }
@@ -634,6 +668,27 @@ struct CloudPhotoView: View {
                 player = AVPlayer(url: url)
             }
         }
+        .task {
+            guard media.file.url.hasPrefix("/media/") else { return }
+            do {
+                let items = try await connection.favorites()
+                favorite = items.contains(favoriteItem)
+            } catch { message = error.localizedDescription }
+        }
         .onDisappear { player?.pause() }
+    }
+
+    private var favoriteItem: CloudAlbumItem {
+        CloudAlbumItem(kind: media.isVideo ? "video" : "photo", name: media.file.name)
+    }
+
+    private func toggleFavorite() async {
+        guard !favoriteChanging else { return }
+        favoriteChanging = true
+        defer { favoriteChanging = false }
+        do {
+            let items = try await connection.toggleFavorite(media.file, isVideo: media.isVideo)
+            favorite = items.contains(favoriteItem)
+        } catch { message = error.localizedDescription }
     }
 }

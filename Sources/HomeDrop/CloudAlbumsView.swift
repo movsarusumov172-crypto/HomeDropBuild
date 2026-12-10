@@ -5,6 +5,7 @@ struct CloudAlbumsView: View {
     @Environment(CloudConnection.self) private var connection
     @State private var albums: [CloudAlbum] = []
     @State private var media: [CloudMedia] = []
+    @State private var availableItems = Set<CloudAlbumItem>()
     @State private var error: String?
     @State private var showingCreate = false
     @State private var name = ""
@@ -46,14 +47,16 @@ struct CloudAlbumsView: View {
                                         }
                                 }
                                 Text(album.name).font(.headline)
-                                Text("\(album.items.count) материалов")
+                                Text("\(availableCount(for: album)) материалов")
                                     .font(.subheadline).foregroundStyle(.secondary)
                             }
                         }
                         .buttonStyle(.plain)
                         .contextMenu {
-                            Button("Переименовать") { name = album.name; renaming = album }
-                            Button("Удалить", role: .destructive) { deleting = album }
+                            if album.id != "homedrop-favorites" {
+                                Button("Переименовать") { name = album.name; renaming = album }
+                                Button("Удалить", role: .destructive) { deleting = album }
+                            }
                         }
                     }
                 }
@@ -90,7 +93,7 @@ struct CloudAlbumsView: View {
             }
             Button("Отмена", role: .cancel) {}
         } message: { Text("Фотографии и видео на NAS останутся.") }
-        .task(id: connection.isConnected) { await load() }
+        .task(id: "\(connection.isConnected):\(connection.mediaRevision)") { await load() }
         .refreshable { await load() }
     }
 
@@ -107,16 +110,27 @@ struct CloudAlbumsView: View {
             albums = loadedAlbums
             media = photoFiles.map { CloudMedia(file: $0, isVideo: false) }
                 + videoFiles.map { CloudMedia(file: $0, isVideo: true) }
+            availableItems = Set(media.map {
+                CloudAlbumItem(kind: $0.isVideo ? "video" : "photo", name: $0.file.name)
+            })
             error = nil
         }
         catch { self.error = error.localizedDescription }
     }
 
     private func cover(for album: CloudAlbum) -> CloudMedia? {
-        guard let item = album.items.first else { return nil }
-        return media.first {
-            $0.file.name == item.name && ($0.isVideo ? "video" : "photo") == item.kind
+        for item in album.items {
+            if let cover = media.first(where: {
+                $0.file.name == item.name && ($0.isVideo ? "video" : "photo") == item.kind
+            }) {
+                return cover
+            }
         }
+        return nil
+    }
+
+    private func availableCount(for album: CloudAlbum) -> Int {
+        album.items.filter { availableItems.contains($0) }.count
     }
 
     private func change(action: String, id: String? = nil, name: String? = nil) async {

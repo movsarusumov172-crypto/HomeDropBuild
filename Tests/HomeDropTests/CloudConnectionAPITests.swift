@@ -33,6 +33,12 @@ private final class FakeServer: URLProtocol {
             } else {
                 responseBody = #"{"ok":true}"#
             }
+        case "/api/favorites":
+            if request.httpMethod == "GET" {
+                responseBody = #"{"items":[]}"#
+            } else {
+                responseBody = #"{"items":[{"kind":"photo","name":"a.jpg"}]}"#
+            }
         default:
             responseBody = "{}"
         }
@@ -123,5 +129,19 @@ final class CloudConnectionAPITests: XCTestCase {
         if let item = trash.first { try await connection.restoreTrash(item) }
         XCTAssertEqual(connection.mediaRevision, 2)
         XCTAssertEqual(FakeServer.requests.map(\.httpMethod), ["POST", "GET", "POST"])
+    }
+
+    func testFavoriteToggleUsesAPI() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FakeServer.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let connection = CloudConnection(session: session, uploadSession: session)
+        connection.address = "http://example.test:8090"
+        let file = CloudFile(name: "a.jpg", size: 3, modifiedAtMs: 1, url: "/media/photo/a.jpg")
+        let before = try await connection.favorites()
+        let after = try await connection.toggleFavorite(file, isVideo: false)
+        XCTAssertTrue(before.isEmpty)
+        XCTAssertEqual(after.first?.name, "a.jpg")
     }
 }
