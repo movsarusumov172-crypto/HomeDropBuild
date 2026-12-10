@@ -3,6 +3,11 @@ import Foundation
 import Observation
 import Photos
 
+struct BackupRecord: Codable {
+    let version: String
+    let files: [UploadedFile]
+}
+
 @MainActor
 @Observable
 final class MediaBackup {
@@ -61,8 +66,20 @@ final class MediaBackup {
             guard connection.isConnected else {
                 throw ConnectionError.server(connection.errorMessage ?? "Сервер недоступен")
             }
-            let indexKey = "backupIndex:\(connection.address):\(connection.deviceName)"
-            var index = defaults.dictionary(forKey: indexKey) as? [String: String] ?? [:]
+            var index = try readIndex()
+            async let photos = connection.files(kind: "photo")
+            async let videos = connection.files(kind: "video")
+            async let other = connection.files(kind: "file")
+            let (photoFiles, videoFiles, otherFiles) = try await (photos, videos, other)
+            var stored = Set(photoFiles.map {
+                UploadedFile(kind: "photo", name: $0.name, size: $0.size)
+            })
+            stored.formUnion(videoFiles.map {
+                UploadedFile(kind: "video", name: $0.name, size: $0.size)
+            })
+            stored.formUnion(otherFiles.map {
+                UploadedFile(kind: "file", name: $0.name, size: $0.size)
+            })
             let options = PHFetchOptions()
             options.predicate = NSPredicate(
                 format: "mediaType == %d OR mediaType == %d",
@@ -76,10 +93,13 @@ final class MediaBackup {
                 let asset = result.object(at: position)
                 let version = asset.modificationDate?.timeIntervalSince1970.description
                     ?? "original"
-                if Self.needsBackup(storedVersion: index[asset.localIdentifier], version: version) {
-                    try await upload(asset: asset)
-                    index[asset.localIdentifier] = version
-                    defaults.set(index, forKey: indexKey)
+                if Self.needsBackup(
+                    record: index[asset.localIdentifier], version: version, stored: stored
+                ) {
+                    let uploaded = try await upload(asset: asset)
+                    index[asset.localIdentifier] = BackupRecord(version: version, files: uploaded)
+                    try writeIndex(index)
+                    stored.formUnion(uploaded)
                 }
                 completedCount += 1
                 status = "Проверено \(completedCount) из \(totalCount)"
@@ -93,28 +113,65 @@ final class MediaBackup {
         }
     }
 
-    static func needsBackup(storedVersion: String?, version: String) -> Bool {
-        storedVersion != version
+    static func needsBackup(
+        record: BackupRecord?, version: String, stored: Set<UploadedFile>
+    ) -> Bool {
+        guard let record, record.version == version, !record.files.isEmpty else { return true }
+        return !record.files.allSatisfy { stored.contains($0) }
     }
 
     private var completionKey: String {
         "backupCompletedAt:\(connection.address):\(connection.deviceName)"
     }
 
-    func upload(asset: PHAsset) async throws {
+    private var indexKey: String {
+        "backupIndexV2:\(connection.address):\(connection.deviceName)"
+    }
+
+    private func readIndex() throws -> [String: BackupRecord] {
+        guard let value = defaults.object(forKey: indexKey) else { return [:] }
+        guard let data = value as? Data else {
+            throw ConnectionError.server("Журнал резервного копирования повреждён")
+        }
+        return try JSONDecoder().decode([String: BackupRecord].self, from: data)
+    }
+
+    private func writeIndex(_ index: [String: BackupRecord]) throws {
+        defaults.set(try JSONEncoder().encode(index), forKey: indexKey)
+    }
+
+    func uploadSelected(asset: PHAsset) async throws {
+        guard !isRunning else {
+            throw ConnectionError.server("Другая передача медиатеки уже выполняется")
+        }
+        isRunning = true
+        defer { isRunning = false }
+        let files = try await upload(asset: asset)
+        var index = try readIndex()
+        let version = asset.modificationDate?.timeIntervalSince1970.description ?? "original"
+        index[asset.localIdentifier] = BackupRecord(version: version, files: files)
+        try writeIndex(index)
+    }
+
+    private func upload(asset: PHAsset) async throws -> [UploadedFile] {
+        guard connection.isConnected else {
+            throw ConnectionError.server("Подключитесь к HomeDrop в настройках")
+        }
         let resources = PHAssetResource.assetResources(for: asset).filter {
             [.photo, .video, .pairedVideo, .alternatePhoto].contains($0.type)
         }
         guard !resources.isEmpty else {
             throw ConnectionError.server("Не удалось получить оригинал медиаматериала")
         }
+        var uploaded: [UploadedFile] = []
         for resource in resources {
             try Task.checkCancellation()
-            try await upload(resource: resource, date: asset.creationDate)
+            uploaded.append(try await upload(resource: resource, date: asset.creationDate))
         }
+        return uploaded
     }
 
-    private func upload(resource: PHAssetResource, date: Date?) async throws {
+    private func upload(resource: PHAssetResource, date: Date?) async throws -> UploadedFile {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -135,6 +192,6 @@ final class MediaBackup {
             )
         }
         try Task.checkCancellation()
-        _ = try await connection.uploadFile(at: file, checkForDuplicate: false)
+        return try await connection.uploadOriginal(at: file)
     }
 }

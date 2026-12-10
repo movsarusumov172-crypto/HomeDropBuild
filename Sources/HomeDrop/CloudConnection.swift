@@ -38,6 +38,17 @@ private struct CloudFiles: Decodable {
     let files: [CloudFile]
 }
 
+struct UploadedFile: Codable, Hashable {
+    let kind: String
+    let name: String
+    let size: Int64
+}
+
+private struct SavedUpload: Decodable {
+    let kind: String
+    let name: String
+}
+
 private struct ServerError: Decodable {
     let error: String
 }
@@ -250,17 +261,48 @@ final class CloudConnection {
             if exists { return false }
         }
 
+        _ = try await sendFile(
+            at: url, baseURL: baseURL, encodedName: encodedName,
+            contentType: contentType, modifiedAt: values.contentModificationDate
+        )
+        return true
+    }
+
+    func uploadOriginal(at url: URL) async throws -> UploadedFile {
+        guard let baseURL else { throw ConnectionError.invalidAddress }
+        let values = try url.resourceValues(forKeys: [.contentTypeKey, .contentModificationDateKey])
+        guard let name = url.lastPathComponent.addingPercentEncoding(
+            withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/%"))
+        ) else { throw ConnectionError.server("Не удалось прочитать имя файла") }
+        return try await sendFile(
+            at: url, baseURL: baseURL, encodedName: name,
+            contentType: values.contentType?.preferredMIMEType ?? "application/octet-stream",
+            modifiedAt: values.contentModificationDate
+        )
+    }
+
+    private func sendFile(
+        at url: URL, baseURL: URL, encodedName: String, contentType: String, modifiedAt: Date?
+    ) async throws -> UploadedFile {
         var upload = URLRequest(url: baseURL.appendingPathComponent("api/upload"))
         upload.httpMethod = "POST"
         upload.setValue(encodedName, forHTTPHeaderField: "X-File-Name")
         upload.setValue(contentType, forHTTPHeaderField: "Content-Type")
-        if let date = values.contentModificationDate {
+        if let date = modifiedAt {
             upload.setValue(String(Int64(date.timeIntervalSince1970 * 1000)),
                             forHTTPHeaderField: "X-File-Modified")
         }
         let (data, response) = try await uploadSession.upload(for: upload, fromFile: url)
         try validate(response, data: data)
-        return true
+        let saved = try JSONDecoder().decode(SavedUpload.self, from: data)
+        guard ["photo", "video", "file"].contains(saved.kind), !saved.name.isEmpty else {
+            throw ConnectionError.server("Сервер вернул неверные данные о сохранённом файле")
+        }
+        let values = try url.resourceValues(forKeys: [.fileSizeKey])
+        guard let size = values.fileSize else {
+            throw ConnectionError.server("Не удалось определить размер отправленного файла")
+        }
+        return UploadedFile(kind: saved.kind, name: saved.name, size: Int64(size))
     }
 
     private func alreadyUploaded(

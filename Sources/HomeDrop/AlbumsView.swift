@@ -42,6 +42,11 @@ struct PhoneAlbumsView: View {
                                     if let cover = album.assets.first {
                                         PhoneThumbnail(asset: cover, size: 400)
                                             .clipShape(RoundedRectangle(cornerRadius: 14))
+                                    } else {
+                                        RoundedRectangle(cornerRadius: 14)
+                                            .fill(.quaternary)
+                                            .aspectRatio(1, contentMode: .fit)
+                                            .overlay { Image(systemName: "photo.stack") }
                                     }
                                     Text(album.collection.localizedTitle ?? "Альбом")
                                         .font(.headline)
@@ -115,13 +120,28 @@ struct PhoneAlbumsView: View {
             with: .album, subtype: .albumRegular, options: nil
         )
         var result: [PhoneAlbum] = []
+        let smartTypes: [PHAssetCollectionSubtype] = [
+            .smartAlbumFavorites, .smartAlbumVideos, .smartAlbumScreenshots, .smartAlbumLivePhotos
+        ]
+        for type in smartTypes {
+            let smart = PHAssetCollection.fetchAssetCollections(
+                with: .smartAlbum, subtype: type, options: nil
+            )
+            if let collection = smart.firstObject {
+                result.append(makeAlbum(collection))
+            }
+        }
         collections.enumerateObjects { collection, _, _ in
-            let fetch = PHAsset.fetchAssets(in: collection, options: nil)
-            var assets: [PHAsset] = []
-            fetch.enumerateObjects { asset, _, _ in assets.append(asset) }
-            result.append(PhoneAlbum(collection: collection, assets: assets))
+            result.append(makeAlbum(collection))
         }
         albums = result
+    }
+
+    private func makeAlbum(_ collection: PHAssetCollection) -> PhoneAlbum {
+        let fetch = PHAsset.fetchAssets(in: collection, options: nil)
+        var assets: [PHAsset] = []
+        fetch.enumerateObjects { asset, _, _ in assets.append(asset) }
+        return PhoneAlbum(collection: collection, assets: assets)
     }
 
     private func create() async {

@@ -112,7 +112,7 @@ struct PhoneLibraryView: View {
         let total = selected.count
         do {
             for asset in assets where selected.contains(asset.localIdentifier) {
-                try await backup.upload(asset: asset)
+                try await backup.uploadSelected(asset: asset)
                 completed += 1
                 selected.remove(asset.localIdentifier)
                 message = "Отправлено: \(completed) из \(total)"
@@ -221,7 +221,7 @@ struct PhonePhotoView: View {
                 transferring = true
                 Task {
                     do {
-                        try await backup.upload(asset: asset)
+                        try await backup.uploadSelected(asset: asset)
                         transferMessage = "Материал отправлен на NAS."
                     } catch {
                         transferMessage = "Не удалось отправить: \(error.localizedDescription)"
