@@ -79,6 +79,13 @@ enum GalleryGrid {
     }
 }
 
+enum GalleryPager {
+    static func visibleIndices(count: Int, current: Int) -> [Int] {
+        guard count > 0, current >= 0, current < count else { return [] }
+        return Array(max(0, current - 1)...min(count - 1, current + 1))
+    }
+}
+
 enum GallerySelection {
     static func applyingRange(
         items: [String], start: String, end: String, original: Set<String>, selecting: Bool

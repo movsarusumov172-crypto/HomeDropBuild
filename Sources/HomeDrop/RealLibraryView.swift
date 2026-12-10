@@ -30,6 +30,9 @@ struct PhoneLibraryView: View {
     @State private var search = ""
     @FocusState private var searchFocused: Bool
     @State private var searchMatches: Set<String>?
+    @State private var searchResults: [PHAsset] = []
+    @State private var sections: [GallerySection<PHAsset>] = []
+    @State private var sectionIDs: [String] = []
     @State private var share: GalleryShare?
     @State private var shareDirectory: URL?
     @State private var infoAsset: PHAsset?
@@ -62,7 +65,7 @@ struct PhoneLibraryView: View {
                 .scrollPosition(id: $position)
                 .defaultScrollAnchor(.bottom)
                 .modifier(GalleryDragSelection(
-                    enabled: selecting, items: sections.flatMap { $0.items.map(\.localIdentifier) },
+                    enabled: selecting, items: sectionIDs,
                     selected: $selected
                 ))
                 .modifier(GridMagnification(columns: $columnCount, enabled: !selecting))
@@ -82,6 +85,7 @@ struct PhoneLibraryView: View {
             }
         }
         .searchable(text: $search, prompt: "Имя файла")
+        .onChange(of: groupingName) { _, _ in rebuildSections() }
         .overlay {
             if let sharingProgress {
                 ProgressView(sharingProgress).padding().background(.regularMaterial)
@@ -175,14 +179,14 @@ struct PhoneLibraryView: View {
     }
 
     private var filteredAssets: [PHAsset] {
-        guard let searchMatches else { return assets }
-        return assets.filter { searchMatches.contains($0.localIdentifier) }
+        searchMatches == nil ? assets : searchResults
     }
 
     private var grouping: GalleryGrouping { GalleryGrouping(rawValue: groupingName) ?? .all }
 
-    private var sections: [GallerySection<PHAsset>] {
-        gallerySections(filteredAssets, grouping: grouping) { $0.creationDate }
+    private func rebuildSections() {
+        sections = gallerySections(filteredAssets, grouping: grouping) { $0.creationDate }
+        sectionIDs = sections.flatMap { $0.items.map(\.localIdentifier) }
     }
 
     @ViewBuilder
@@ -237,7 +241,12 @@ struct PhoneLibraryView: View {
 
     private func searchAssets() async {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { searchMatches = nil; return }
+        guard !query.isEmpty else {
+            searchMatches = nil
+            searchResults = []
+            rebuildSections()
+            return
+        }
         var matches = Set<String>()
         for (index, asset) in assets.enumerated() {
             guard !Task.isCancelled else { return }
@@ -251,6 +260,8 @@ struct PhoneLibraryView: View {
         }
         guard !Task.isCancelled else { return }
         searchMatches = matches
+        searchResults = assets.filter { matches.contains($0.localIdentifier) }
+        rebuildSections()
     }
 
     private func toggle(_ id: String) {
@@ -270,6 +281,7 @@ struct PhoneLibraryView: View {
         var loaded: [PHAsset] = []
         result.enumerateObjects { asset, _, _ in loaded.append(asset) }
         assets = loaded
+        updateSearchResults()
     }
 
     private func duplicateAssets(_ targets: [PHAsset]) async {
@@ -345,6 +357,7 @@ struct PhoneLibraryView: View {
             var byID: [String: PHAsset] = [:]
             updated.enumerateObjects { asset, _, _ in byID[asset.localIdentifier] = asset }
             assets = assets.map { byID[$0.localIdentifier] ?? $0 }
+            updateSearchResults()
         } catch { actionError = error.localizedDescription }
     }
 
@@ -359,6 +372,7 @@ struct PhoneLibraryView: View {
             }
             let ids = Set(targets.map(\.localIdentifier))
             assets.removeAll { ids.contains($0.localIdentifier) }
+            updateSearchResults()
             selected.subtract(ids)
         } catch { actionError = error.localizedDescription }
     }
@@ -370,9 +384,17 @@ struct PhoneLibraryView: View {
             }
             let ids = Set(targets.map(\.localIdentifier))
             assets.removeAll { ids.contains($0.localIdentifier) }
+            updateSearchResults()
             selected.subtract(ids)
         } catch { actionError = error.localizedDescription }
         pendingDeletion = []
+    }
+
+    private func updateSearchResults() {
+        if let searchMatches {
+            searchResults = assets.filter { searchMatches.contains($0.localIdentifier) }
+        }
+        rebuildSections()
     }
 
     private func uploadSelection() async {
@@ -412,6 +434,7 @@ struct PhoneThumbnail: View {
     let asset: PHAsset
     let size: CGFloat
     @State private var image: UIImage?
+    @State private var requestID: PHImageRequestID?
 
     var body: some View {
         SquareMediaFrame { size in
@@ -434,10 +457,11 @@ struct PhoneThumbnail: View {
             }
         }
         .onAppear {
+            guard requestID == nil else { return }
             let options = PHImageRequestOptions()
             options.deliveryMode = .opportunistic
             options.isNetworkAccessAllowed = true
-            PHImageManager.default().requestImage(
+            requestID = PHImageManager.default().requestImage(
                 for: asset,
                 targetSize: CGSize(width: size, height: size),
                 contentMode: .aspectFill,
@@ -445,6 +469,11 @@ struct PhoneThumbnail: View {
             ) { result, _ in
                 if let result { image = result }
             }
+        }
+        .onDisappear {
+            if let requestID { PHImageManager.default().cancelImageRequest(requestID) }
+            requestID = nil
+            image = nil
         }
     }
 }
@@ -467,6 +496,7 @@ struct PhonePhotoView: View {
     let assets: [PHAsset]
     @State private var asset: PHAsset
     @State private var selection: String
+    @State private var currentIndex: Int
     @Environment(\.dismiss) private var dismiss
     @Environment(MediaBackup.self) private var backup
     @State private var transferMessage: String?
@@ -482,12 +512,17 @@ struct PhonePhotoView: View {
         self.assets = assets
         _asset = State(initialValue: asset)
         _selection = State(initialValue: asset.localIdentifier)
+        _currentIndex = State(initialValue: assets.firstIndex {
+            $0.localIdentifier == asset.localIdentifier
+        } ?? 0)
     }
 
     var body: some View {
         VStack {
             TabView(selection: $selection) {
-                ForEach(assets, id: \.localIdentifier) { item in
+                ForEach(GalleryPager.visibleIndices(count: assets.count, current: currentIndex),
+                        id: \.self) { index in
+                    let item = assets[index]
                     PhoneMediaPage(asset: item) {
                         withAnimation { controlsVisible.toggle() }
                     }
@@ -554,10 +589,12 @@ struct PhonePhotoView: View {
             favorite = asset.isFavorite
         }
         .onChange(of: selection) { _, selected in
-            guard let next = assets.first(where: { $0.localIdentifier == selected }) else {
+            guard let index = assets.firstIndex(where: { $0.localIdentifier == selected }) else {
                 transferMessage = "Не удалось открыть выбранный материал"
                 return
             }
+            currentIndex = index
+            let next = assets[index]
             asset = next
             favorite = favoriteOverrides[next.localIdentifier] ?? next.isFavorite
             transferMessage = nil
@@ -657,6 +694,9 @@ struct CloudLibraryView: View {
     @State private var error: String?
     @State private var loading = false
     @State private var search = ""
+    @State private var searchResults: [CloudMedia] = []
+    @State private var sections: [GallerySection<CloudMedia>] = []
+    @State private var sectionIDs: [String] = []
     @FocusState private var searchFocused: Bool
     @State private var selecting = false
     @State private var selected = Set<String>()
@@ -721,7 +761,7 @@ struct CloudLibraryView: View {
                 .scrollPosition(id: $position)
                 .defaultScrollAnchor(.bottom)
                 .modifier(GalleryDragSelection(
-                    enabled: selecting, items: sections.flatMap { $0.items.map(\.id) },
+                    enabled: selecting, items: sectionIDs,
                     selected: $selected
                 ))
                 .modifier(GridMagnification(columns: $columnCount, enabled: !selecting))
@@ -729,6 +769,8 @@ struct CloudLibraryView: View {
             }
         }
         .searchable(text: $search, prompt: "Поиск фото и видео")
+        .onChange(of: search) { _, _ in updateSearchResults() }
+        .onChange(of: groupingName) { _, _ in rebuildSections() }
         .overlay {
             if let sharingProgress {
                 ProgressView(sharingProgress).padding().background(.regularMaterial)
@@ -816,18 +858,26 @@ struct CloudLibraryView: View {
     }
 
     private var filteredFiles: [CloudMedia] {
-        files.filter { search.isEmpty || $0.file.name.localizedCaseInsensitiveContains(search) }
+        search.isEmpty ? files : searchResults
+    }
+
+    private func updateSearchResults() {
+        searchResults = search.isEmpty ? [] : files.filter {
+            $0.file.name.localizedCaseInsensitiveContains(search)
+        }
+        rebuildSections()
     }
 
     private var grouping: GalleryGrouping { GalleryGrouping(rawValue: groupingName) ?? .all }
 
-    private var sections: [GallerySection<CloudMedia>] {
-        gallerySections(filteredFiles, grouping: grouping) { media in
+    private func rebuildSections() {
+        sections = gallerySections(filteredFiles, grouping: grouping) { media in
             let timestamp = media.file.modifiedAtMs / 1000
             guard timestamp.isFinite, timestamp > 0,
                   timestamp < Date.distantFuture.timeIntervalSince1970 else { return nil }
             return Date(timeIntervalSince1970: timestamp)
         }
+        sectionIDs = sections.flatMap { $0.items.map(\.id) }
     }
 
     @ViewBuilder
@@ -961,6 +1011,8 @@ struct CloudLibraryView: View {
     private func load() async {
         guard connection.isConnected else {
             files = []
+            searchResults = []
+            rebuildSections()
             error = "Подключите устройство к серверу в настройках."
             return
         }
@@ -985,6 +1037,7 @@ struct CloudLibraryView: View {
                 if $0.file.modifiedAtMs == $1.file.modifiedAtMs { return $0.id < $1.id }
                 return $0.file.modifiedAtMs < $1.file.modifiedAtMs
             }
+            updateSearchResults()
             error = nil
         } catch {
             self.error = error.localizedDescription
@@ -1055,6 +1108,7 @@ struct CloudImageThumbnail: View {
 }
 
 struct CloudVideoThumbnail: View {
+    @Environment(CloudConnection.self) private var connection
     let url: URL?
     let size: CGSize
     @State private var image: UIImage?
@@ -1079,21 +1133,10 @@ struct CloudVideoThumbnail: View {
         .task(id: url) {
             guard let url else { return }
             do {
-                let asset = AVURLAsset(url: url)
-                let durationValue = try await asset.load(.duration)
-                if durationValue.seconds.isFinite && durationValue.seconds >= 0 {
-                    duration = formatMediaDuration(durationValue.seconds)
-                }
-                let generator = AVAssetImageGenerator(asset: asset)
-                generator.appliesPreferredTrackTransform = true
-                generator.maximumSize = CGSize(width: 400, height: 400)
-                let result = try await withTaskCancellationHandler {
-                    try await generator.image(at: .zero)
-                } onCancel: {
-                    generator.cancelAllCGImageGeneration()
-                }
+                let result = try await connection.videoThumbnail(url: url)
                 guard !Task.isCancelled else { return }
-                image = UIImage(cgImage: result.image)
+                image = result.0
+                if let seconds = result.1 { duration = formatMediaDuration(seconds) }
             } catch {
                 if !Task.isCancelled {
                     NSLog("Не удалось загрузить миниатюру видео: %@", error.localizedDescription)
@@ -1117,6 +1160,7 @@ struct CloudPhotoView: View {
     let items: [CloudMedia]
     @State private var media: CloudMedia
     @State private var selection: String
+    @State private var currentIndex: Int
     @Environment(\.dismiss) private var dismiss
     @Environment(CloudConnection.self) private var connection
     @State private var saving = false
@@ -1132,12 +1176,15 @@ struct CloudPhotoView: View {
         self.items = items
         _media = State(initialValue: media)
         _selection = State(initialValue: media.id)
+        _currentIndex = State(initialValue: items.firstIndex { $0.id == media.id } ?? 0)
     }
 
     var body: some View {
         VStack {
             TabView(selection: $selection) {
-                ForEach(items) { item in
+                ForEach(GalleryPager.visibleIndices(count: items.count, current: currentIndex),
+                        id: \.self) { index in
+                    let item = items[index]
                     CloudMediaPage(media: item) {
                         withAnimation { controlsVisible.toggle() }
                     }
@@ -1217,10 +1264,12 @@ struct CloudPhotoView: View {
             Text("Копия на телефоне не удалится. Автобэкап может загрузить её снова.")
         }
         .onChange(of: selection) { _, selected in
-            guard let next = items.first(where: { $0.id == selected }) else {
+            guard let index = items.firstIndex(where: { $0.id == selected }) else {
                 message = "Не удалось открыть выбранный материал"
                 return
             }
+            currentIndex = index
+            let next = items[index]
             media = next
             favorite = false
             message = nil
@@ -1262,6 +1311,8 @@ struct CloudMediaPage: View {
     @Environment(CloudConnection.self) private var connection
     @State private var player: AVPlayer?
     @State private var scale: CGFloat = 1
+    @State private var image: UIImage?
+    @State private var imageError: String?
 
     var body: some View {
         Group {
@@ -1269,19 +1320,33 @@ struct CloudMediaPage: View {
                 if let player { VideoPlayer(player: player) }
                 else { ProgressView("Загрузка видео") }
             } else {
-                AsyncImage(url: connection.mediaURL(for: media.file)) { image in
-                    image.resizable()
+                if let image {
+                    Image(uiImage: image).resizable()
                         .scaledToFit()
                         .scaleEffect(scale)
                         .gesture(MagnificationGesture().onChanged { scale = max(1, $0) })
                         .clipped()
-                } placeholder: { ProgressView("Загрузка") }
-                .onTapGesture(perform: toggleControls)
+                        .onTapGesture(perform: toggleControls)
+                } else if let imageError {
+                    ContentUnavailableView(imageError, systemImage: "photo.badge.exclamationmark")
+                } else {
+                    ProgressView("Загрузка")
+                }
             }
         }
         .onAppear {
             if media.isVideo, let url = connection.mediaURL(for: media.file) {
                 player = AVPlayer(url: url)
+            }
+        }
+        .task(id: media.id) {
+            guard !media.isVideo else { return }
+            do {
+                let result = try await connection.thumbnail(for: media.file, maxPixels: 2400)
+                guard !Task.isCancelled else { return }
+                image = result
+            } catch {
+                if !Task.isCancelled { imageError = "Не удалось загрузить фото" }
             }
         }
         .onDisappear { player?.pause() }

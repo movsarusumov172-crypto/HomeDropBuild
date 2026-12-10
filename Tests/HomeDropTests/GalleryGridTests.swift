@@ -3,6 +3,14 @@ import XCTest
 @testable import HomeDrop
 
 final class GalleryGridTests: XCTestCase {
+    func testPagerOnlyKeepsCurrentAndAdjacentItems() {
+        XCTAssertEqual(GalleryPager.visibleIndices(count: 17_000, current: 0), [0, 1])
+        XCTAssertEqual(GalleryPager.visibleIndices(count: 17_000, current: 8_000),
+                       [7_999, 8_000, 8_001])
+        XCTAssertEqual(GalleryPager.visibleIndices(count: 17_000, current: 16_999),
+                       [16_998, 16_999])
+        XCTAssertEqual(GalleryPager.visibleIndices(count: 0, current: 0), [])
+    }
     func testRangeSelectionKeepsPreviousSelectionAndCanBeReversed() {
         let items = ["a", "b", "c", "d", "e"]
         XCTAssertEqual(

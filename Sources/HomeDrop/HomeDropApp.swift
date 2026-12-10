@@ -58,7 +58,10 @@ struct HomeDropApp: App {
                     await backup.runIfDue()
                 }
                 .onChange(of: scenePhase) { _, phase in
-                    if phase == .background { appLock.lock() }
+                    if phase == .background {
+                        appLock.lock()
+                        Task { await connection.clearThumbnails() }
+                    }
                     guard phase == .active else { return }
                     Task { await backup.runIfDue() }
                 }

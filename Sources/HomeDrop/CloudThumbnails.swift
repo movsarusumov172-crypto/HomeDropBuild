@@ -1,0 +1,135 @@
+import AVFoundation
+import Foundation
+import ImageIO
+import UIKit
+
+actor CloudThumbnails {
+    private final class CachedImage {
+        let image: UIImage
+        let lastModified: String?
+        let requiresRevalidation: Bool
+
+        init(image: UIImage, lastModified: String?, requiresRevalidation: Bool) {
+            self.image = image
+            self.lastModified = lastModified
+            self.requiresRevalidation = requiresRevalidation
+        }
+    }
+
+    private struct Waiter {
+        let id: UUID
+        let continuation: CheckedContinuation<Bool, Never>
+    }
+
+    private let maximumConcurrentLoads = 4
+    private let cache = NSCache<NSString, CachedImage>()
+    private var activeLoads = 0
+    private var waiters: [Waiter] = []
+
+    init() {
+        cache.totalCostLimit = 48 * 1024 * 1024
+        cache.countLimit = 200
+    }
+
+    func clear() { cache.removeAllObjects() }
+
+    func photo(
+        url: URL, file: CloudFile, session: URLSession, scope: String, maxPixels: Int
+    ) async throws -> UIImage {
+        let key = "\(scope)|\(url.absoluteString)|\(file.size)|\(file.modifiedAtMs)|\(maxPixels)"
+        if let cached = cache.object(forKey: key as NSString), !cached.requiresRevalidation {
+            return cached.image
+        }
+        try await acquire()
+        defer { release() }
+        try Task.checkCancellation()
+        let cached = cache.object(forKey: key as NSString)
+        if let cached, !cached.requiresRevalidation { return cached.image }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        if let modified = cached?.lastModified {
+            request.setValue(modified, forHTTPHeaderField: "If-Modified-Since")
+        }
+        let (download, response) = try await session.download(for: request)
+        defer { removeTemporaryFile(download) }
+        guard let http = response as? HTTPURLResponse else {
+            throw ConnectionError.server("Сервер вернул неизвестный ответ")
+        }
+        let policy = http.value(forHTTPHeaderField: "Cache-Control")?.lowercased() ?? ""
+        if http.statusCode == 304, let cached, !policy.contains("no-store") {
+            return cached.image
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            cache.removeObject(forKey: key as NSString)
+            throw ConnectionError.server("Не удалось загрузить изображение: HTTP \(http.statusCode)")
+        }
+        if policy.contains("no-store") { cache.removeObject(forKey: key as NSString) }
+        try Task.checkCancellation()
+        guard let source = CGImageSourceCreateWithURL(download as CFURL, nil) else {
+            throw ConnectionError.server("Не удалось прочитать изображение")
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixels,
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        guard let decoded = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        else { throw ConnectionError.server("Не удалось создать миниатюру изображения") }
+        try Task.checkCancellation()
+        let image = UIImage(cgImage: decoded)
+        let lastModified = http.value(forHTTPHeaderField: "Last-Modified")
+        let needsValidation = policy.contains("no-cache")
+        if !policy.contains("no-store") && (!needsValidation || lastModified != nil) {
+            let entry = CachedImage(
+                image: image, lastModified: lastModified, requiresRevalidation: needsValidation
+            )
+            cache.setObject(entry, forKey: key as NSString, cost: decoded.bytesPerRow * decoded.height)
+        }
+        return image
+    }
+
+    func video(url: URL) async throws -> (UIImage, TimeInterval?) {
+        try await acquire()
+        defer { release() }
+        try Task.checkCancellation()
+        let asset = AVURLAsset(url: url)
+        let duration = try await asset.load(.duration).seconds
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 400, height: 400)
+        let result = try await withTaskCancellationHandler {
+            try await generator.image(at: .zero)
+        } onCancel: { generator.cancelAllCGImageGeneration() }
+        try Task.checkCancellation()
+        return (UIImage(cgImage: result.image), duration.isFinite && duration >= 0 ? duration : nil)
+    }
+
+    private func acquire() async throws {
+        try Task.checkCancellation()
+        if activeLoads < maximumConcurrentLoads {
+            activeLoads += 1
+            return
+        }
+        let id = UUID()
+        let acquired = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled { continuation.resume(returning: false) }
+                else { waiters.append(Waiter(id: id, continuation: continuation)) }
+            }
+        } onCancel: {
+            Task { await self.cancelWaiter(id) }
+        }
+        if !acquired { throw CancellationError() }
+        if Task.isCancelled { release(); throw CancellationError() }
+    }
+
+    private func cancelWaiter(_ id: UUID) {
+        guard let index = waiters.firstIndex(where: { $0.id == id }) else { return }
+        waiters.remove(at: index).continuation.resume(returning: false)
+    }
+
+    private func release() {
+        if waiters.isEmpty { activeLoads -= 1 }
+        else { waiters.removeFirst().continuation.resume(returning: true) }
+    }
+}

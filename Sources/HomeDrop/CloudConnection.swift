@@ -138,6 +138,7 @@ final class CloudConnection {
     private let maximumOfflineCopies = 10_000
     private let session: URLSession
     private let uploadSession: URLSession
+    private let thumbnails = CloudThumbnails()
     private let useBackgroundUploads: Bool
 
     init(session: URLSession = .shared, uploadSession: URLSession? = nil) {
@@ -157,6 +158,7 @@ final class CloudConnection {
         ?? "http://192.168.0.57:8090" {
         didSet {
             if address != oldValue {
+                Task { await thumbnails.clear() }
                 isConnected = false
                 deviceName = ""
                 needsUnlock = false
@@ -367,32 +369,19 @@ final class CloudConnection {
         return URL(string: file.url, relativeTo: baseURL)?.absoluteURL
     }
 
-    func thumbnail(for file: CloudFile) async throws -> UIImage {
+    func thumbnail(for file: CloudFile, maxPixels: Int = 400) async throws -> UIImage {
         guard let url = mediaURL(for: file) else { throw ConnectionError.invalidAddress }
-        let (download, response) = try await session.download(from: url)
-        defer {
-            do { try FileManager.default.removeItem(at: download) }
-            catch {
-                NSLog("Не удалось удалить временный файл миниатюры: %@", error.localizedDescription)
-            }
-        }
-        try validate(response, data: Data())
-        guard let source = CGImageSourceCreateWithURL(download as CFURL, nil) else {
-            throw ConnectionError.server("Не удалось прочитать изображение")
-        }
-        // ImageIO принимает параметры декодирования в виде CFDictionary.
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 400,
-            kCGImageSourceShouldCacheImmediately: true,
-        ]
-        guard let image = CGImageSourceCreateThumbnailAtIndex(
-            source, 0, options as CFDictionary
-        ) else {
-            throw ConnectionError.server("Не удалось создать миниатюру изображения")
-        }
-        return UIImage(cgImage: image)
+        return try await thumbnails.photo(
+            url: url, file: file, session: session, scope: deviceName, maxPixels: maxPixels
+        )
+    }
+
+    func videoThumbnail(url: URL) async throws -> (UIImage, TimeInterval?) {
+        try await thumbnails.video(url: url)
+    }
+
+    func clearThumbnails() async {
+        await thumbnails.clear()
     }
 
     func saveToPhotoLibrary(_ file: CloudFile, isVideo: Bool) async throws {

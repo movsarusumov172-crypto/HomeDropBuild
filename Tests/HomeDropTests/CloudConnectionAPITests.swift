@@ -6,6 +6,8 @@ import XCTest
 private final class FakeServer: URLProtocol {
     static var requests: [URLRequest] = []
     static var imageData = Data()
+    static var cacheControl: String?
+    static var lastModified: String?
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -53,12 +55,22 @@ private final class FakeServer: URLProtocol {
         default:
             responseBody = "{}"
         }
+        var headers: [String: String] = [:]
+        if let cacheControl = Self.cacheControl { headers["Cache-Control"] = cacheControl }
+        if let lastModified = Self.lastModified { headers["Last-Modified"] = lastModified }
+        let notModified = Self.cacheControl == "private, no-cache"
+            && request.value(forHTTPHeaderField: "If-Modified-Since") == Self.lastModified
+            && Self.lastModified != nil
         guard let url = request.url,
               let response = HTTPURLResponse(
-                url: url, statusCode: 200, httpVersion: nil, headerFields: nil
+                url: url, statusCode: notModified ? 304 : 200, httpVersion: nil,
+                headerFields: headers
               ) else { return }
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        let data = path == "/media/photo/sample.png" ? Self.imageData : Data(responseBody.utf8)
+        let data: Data
+        if notModified { data = Data() }
+        else if path == "/media/photo/sample.png" { data = Self.imageData }
+        else { data = Data(responseBody.utf8) }
         client?.urlProtocol(self, didLoad: data)
         client?.urlProtocolDidFinishLoading(self)
     }
@@ -203,6 +215,58 @@ final class CloudConnectionAPITests: XCTestCase {
         let thumbnail = try await connection.thumbnail(for: file)
         XCTAssertLessThanOrEqual(thumbnail.size.width, 400)
         XCTAssertLessThanOrEqual(thumbnail.size.height, 400)
+    }
+
+    func testThumbnailCacheRespectsFileChangesAndNoStore() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FakeServer.self]
+        let session = URLSession(configuration: configuration)
+        defer {
+            session.invalidateAndCancel()
+            FakeServer.cacheControl = nil
+            FakeServer.lastModified = nil
+        }
+        FakeServer.requests = []
+        FakeServer.cacheControl = nil
+        FakeServer.imageData = UIGraphicsImageRenderer(size: CGSize(width: 20, height: 20))
+            .pngData { context in
+                UIColor.purple.setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 20, height: 20))
+            }
+        let connection = CloudConnection(session: session, uploadSession: session)
+        connection.address = "http://example.test:8090"
+        let file = CloudFile(
+            name: "sample.png", size: Int64(FakeServer.imageData.count),
+            modifiedAtMs: 1, url: "/media/photo/sample.png"
+        )
+        _ = try await connection.thumbnail(for: file)
+        _ = try await connection.thumbnail(for: file)
+        XCTAssertEqual(FakeServer.requests.count, 1)
+        let changed = CloudFile(
+            name: file.name, size: file.size, modifiedAtMs: 2, url: file.url
+        )
+        _ = try await connection.thumbnail(for: changed)
+        XCTAssertEqual(FakeServer.requests.count, 2)
+        FakeServer.cacheControl = "no-store"
+        let protected = CloudFile(
+            name: file.name, size: file.size, modifiedAtMs: 3, url: file.url
+        )
+        _ = try await connection.thumbnail(for: protected)
+        _ = try await connection.thumbnail(for: protected)
+        XCTAssertEqual(FakeServer.requests.count, 4)
+
+        FakeServer.cacheControl = "private, no-cache"
+        FakeServer.lastModified = "Wed, 01 Jan 2025 00:00:00 GMT"
+        let revalidated = CloudFile(
+            name: file.name, size: file.size, modifiedAtMs: 4, url: file.url
+        )
+        _ = try await connection.thumbnail(for: revalidated)
+        _ = try await connection.thumbnail(for: revalidated)
+        XCTAssertEqual(FakeServer.requests.count, 6)
+        XCTAssertEqual(
+            FakeServer.requests.last?.value(forHTTPHeaderField: "If-Modified-Since"),
+            FakeServer.lastModified
+        )
     }
 
     func testDownloadsOfflineFileAndRecordsCompletion() async throws {
