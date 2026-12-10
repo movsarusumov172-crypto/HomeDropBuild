@@ -8,11 +8,7 @@ struct AlbumsView: View {
         if space == .phone {
             PhoneAlbumsView()
         } else {
-            ContentUnavailableView {
-                Label("Альбомы NAS пока недоступны", systemImage: "square.stack")
-            } description: {
-                Text("Текущий сервер HomeDrop не предоставляет альбомы.")
-            }
+            CloudAlbumsView()
         }
     }
 }

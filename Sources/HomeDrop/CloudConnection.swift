@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import Observation
 import Photos
 import UniformTypeIdentifiers
@@ -9,6 +10,28 @@ struct CloudFile: Decodable, Identifiable {
     let modifiedAtMs: Double
     let url: String
     var id: String { url }
+}
+
+struct CloudAlbumItem: Codable, Hashable {
+    let kind: String
+    let name: String
+}
+
+struct CloudAlbum: Decodable, Identifiable {
+    let id: String
+    let name: String
+    let items: [CloudAlbumItem]
+}
+
+private struct CloudAlbums: Decodable {
+    let albums: [CloudAlbum]
+}
+
+private struct AlbumOperation: Encodable {
+    let action: String
+    var id: String?
+    var name: String?
+    var item: CloudAlbumItem?
 }
 
 private struct CloudFiles: Decodable {
@@ -123,6 +146,20 @@ final class CloudConnection {
         return response.files
     }
 
+    func albums() async throws -> [CloudAlbum] {
+        let response: CloudAlbums = try await request(path: "/api/albums")
+        return response.albums
+    }
+
+    func changeAlbum(
+        action: String, id: String? = nil, name: String? = nil, item: CloudAlbumItem? = nil
+    ) async throws -> [CloudAlbum] {
+        let operation = AlbumOperation(action: action, id: id, name: name, item: item)
+        let body = try JSONEncoder().encode(operation)
+        let response: CloudAlbums = try await request(path: "/api/albums", body: body)
+        return response.albums
+    }
+
     func mediaURL(for file: CloudFile) -> URL? {
         guard file.url.hasPrefix("/media/"), let baseURL else { return nil }
         return URL(string: file.url, relativeTo: baseURL)?.absoluteURL
@@ -149,6 +186,35 @@ final class CloudConnection {
                 with: isVideo ? .video : .photo, fileURL: destination, options: nil
             )
         }
+    }
+
+    func offlineURL(for file: CloudFile) throws -> URL {
+        let documents = try FileManager.default.url(
+            for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true
+        )
+        let key = Data("\(address):\(deviceName):\(file.url)".utf8)
+        let digest = SHA256.hash(data: key).map { String(format: "%02x", $0) }.joined()
+        let name = (file.name as NSString).lastPathComponent
+        guard !name.isEmpty, name != ".", name != ".." else {
+            throw ConnectionError.server("Некорректное имя файла")
+        }
+        return documents.appendingPathComponent("Offline").appendingPathComponent(digest)
+            .appendingPathComponent(name)
+    }
+
+    func downloadFile(_ file: CloudFile) async throws -> URL {
+        guard let url = mediaURL(for: file) else { throw ConnectionError.invalidAddress }
+        let destination = try offlineURL(for: file)
+        let (download, response) = try await session.download(from: url)
+        try validate(response, data: Data())
+        let directory = destination.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        if FileManager.default.fileExists(atPath: destination.path) {
+            _ = try FileManager.default.replaceItemAt(destination, withItemAt: download)
+        } else {
+            try FileManager.default.moveItem(at: download, to: destination)
+        }
+        return destination
     }
 
     func uploadFile(at url: URL, checkForDuplicate: Bool = true) async throws -> Bool {

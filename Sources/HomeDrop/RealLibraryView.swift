@@ -66,18 +66,22 @@ struct PhoneThumbnail: View {
     @State private var image: UIImage?
 
     var body: some View {
-        ZStack(alignment: .bottomTrailing) {
-            Rectangle().fill(.quaternary)
-            if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
-            }
-            if asset.mediaType == .video {
-                Image(systemName: "video.fill")
-                    .padding(6)
-                    .foregroundStyle(.white)
-                    .shadow(radius: 3)
+        GeometryReader { geometry in
+            ZStack(alignment: .bottomTrailing) {
+                Rectangle().fill(.quaternary)
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: geometry.size.width, height: geometry.size.height)
+                        .clipped()
+                }
+                if asset.mediaType == .video {
+                    Image(systemName: "video.fill")
+                        .padding(6)
+                        .foregroundStyle(.white)
+                        .shadow(radius: 3)
+                }
             }
         }
         .aspectRatio(1, contentMode: .fit)
@@ -136,6 +140,7 @@ struct PhonePhotoView: View {
                 }
             }
             .disabled(transferring || backup.isRunning)
+            .homeDropActionStyle()
             if let transferMessage { Text(transferMessage).font(.footnote) }
         }
         .navigationTitle("На телефоне")
@@ -259,17 +264,21 @@ struct CloudThumbnail: View {
     let media: CloudMedia
 
     var body: some View {
-        Group {
-            if media.isVideo {
-                ZStack {
-                    Rectangle().fill(.quaternary)
-                    Image(systemName: "play.rectangle.fill").font(.largeTitle)
-                }
-            } else {
-                AsyncImage(url: connection.mediaURL(for: media.file)) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
-                    Rectangle().fill(.quaternary)
+        GeometryReader { geometry in
+            Group {
+                if media.isVideo {
+                    ZStack {
+                        Rectangle().fill(.quaternary)
+                        Image(systemName: "play.rectangle.fill").font(.largeTitle)
+                    }
+                } else {
+                    AsyncImage(url: connection.mediaURL(for: media.file)) { image in
+                        image.resizable().scaledToFill()
+                            .frame(width: geometry.size.width, height: geometry.size.height)
+                            .clipped()
+                    } placeholder: {
+                        Rectangle().fill(.quaternary)
+                    }
                 }
             }
         }
@@ -313,6 +322,7 @@ struct CloudPhotoView: View {
                 }
             }
             .disabled(saving)
+            .homeDropActionStyle()
             if let message { Text(message).font(.footnote) }
         }
         .navigationTitle("NAS")

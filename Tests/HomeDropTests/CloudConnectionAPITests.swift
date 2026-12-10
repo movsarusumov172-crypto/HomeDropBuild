@@ -19,6 +19,8 @@ private final class FakeServer: URLProtocol {
             responseBody = #"{"exists":false}"#
         case "/api/upload":
             responseBody = #"{"kind":"photo","name":"test.jpg"}"#
+        case "/api/albums":
+            responseBody = #"{"albums":[{"id":"album-1","name":"Поездка","items":[]}]}"#
         default:
             responseBody = "{}"
         }
@@ -57,5 +59,21 @@ final class CloudConnectionAPITests: XCTestCase {
         XCTAssertEqual(FakeServer.requests.map { $0.url?.path }, [
             "/api/me", "/api/upload/check", "/api/upload"
         ])
+    }
+
+    func testLoadsAndCreatesAlbumsThroughAPI() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FakeServer.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        FakeServer.requests = []
+        let connection = CloudConnection(session: session, uploadSession: session)
+        connection.address = "http://example.test:8090"
+
+        let albums = try await connection.albums()
+        let created = try await connection.changeAlbum(action: "create", name: "Поездка")
+        XCTAssertEqual(albums.first?.name, "Поездка")
+        XCTAssertEqual(created.first?.id, "album-1")
+        XCTAssertEqual(FakeServer.requests.map(\.httpMethod), ["GET", "POST"])
     }
 }
