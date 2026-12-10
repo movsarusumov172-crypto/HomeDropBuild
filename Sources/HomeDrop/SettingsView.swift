@@ -76,7 +76,7 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
             Section("О приложении") {
-                LabeledContent("Режим", value: "Демонстрация")
+                LabeledContent("Приложение", value: "HomeDrop")
             }
         }
         .onAppear { address = connection.address }

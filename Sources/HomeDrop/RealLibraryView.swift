@@ -15,8 +15,13 @@ struct LibraryView: View {
 }
 
 struct PhoneLibraryView: View {
+    @Environment(MediaBackup.self) private var backup
     @State private var assets: [PHAsset] = []
     @State private var authorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+    @State private var selecting = false
+    @State private var selected = Set<String>()
+    @State private var transferring = false
+    @State private var message: String?
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 3)
 
     var body: some View {
@@ -25,12 +30,26 @@ struct PhoneLibraryView: View {
                 ScrollView {
                     LazyVGrid(columns: columns, spacing: 2) {
                         ForEach(assets, id: \.localIdentifier) { asset in
-                            NavigationLink {
-                                PhonePhotoView(asset: asset)
-                            } label: {
-                                PhoneThumbnail(asset: asset, size: 400)
+                            if selecting {
+                                Button {
+                                    toggle(asset.localIdentifier)
+                                } label: {
+                                    PhoneThumbnail(asset: asset, size: 400)
+                                        .overlay(alignment: .bottomTrailing) {
+                                            SelectionMark(
+                                                selected: selected.contains(asset.localIdentifier)
+                                            )
+                                        }
+                                }
+                                .buttonStyle(.plain)
+                            } else {
+                                NavigationLink {
+                                    PhonePhotoView(asset: asset)
+                                } label: {
+                                    PhoneThumbnail(asset: asset, size: 400)
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                 }
@@ -47,6 +66,28 @@ struct PhoneLibraryView: View {
                 }
             }
         }
+        .toolbar {
+            Button(selecting ? "Готово" : "Выбрать") {
+                selecting.toggle()
+                if !selecting { selected.removeAll() }
+            }
+            .disabled(assets.isEmpty || transferring)
+        }
+        .safeAreaInset(edge: .bottom) {
+            if selecting {
+                VStack {
+                    if let message { Text(message).font(.footnote) }
+                    Button("Отправить на NAS: \(selected.count)") {
+                        Task { await uploadSelection() }
+                    }
+                    .homeDropActionStyle()
+                    .disabled(selected.isEmpty || transferring || backup.isRunning)
+                }
+                .padding()
+                .frame(maxWidth: .infinity)
+                .background(.regularMaterial)
+            }
+        }
         .task {
             authorization = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
             guard authorization == .authorized || authorization == .limited else { return }
@@ -57,6 +98,43 @@ struct PhoneLibraryView: View {
             result.enumerateObjects { asset, _, _ in loaded.append(asset) }
             assets = loaded
         }
+    }
+
+    private func toggle(_ id: String) {
+        if selected.contains(id) { selected.remove(id) }
+        else { selected.insert(id) }
+    }
+
+    private func uploadSelection() async {
+        transferring = true
+        defer { transferring = false }
+        var completed = 0
+        let total = selected.count
+        do {
+            for asset in assets where selected.contains(asset.localIdentifier) {
+                try await backup.upload(asset: asset)
+                completed += 1
+                selected.remove(asset.localIdentifier)
+                message = "Отправлено: \(completed) из \(total)"
+            }
+            selected.removeAll()
+            message = "Отправлено материалов: \(completed)"
+        } catch {
+            message = "Отправлено \(completed). Ошибка: \(error.localizedDescription)"
+        }
+    }
+}
+
+struct SelectionMark: View {
+    let selected: Bool
+
+    var body: some View {
+        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+            .font(.title3)
+            .foregroundStyle(selected ? .purple : .white)
+            .shadow(radius: 2)
+            .padding(6)
+            .accessibilityLabel(selected ? "Выбрано" : "Не выбрано")
     }
 }
 
@@ -198,6 +276,11 @@ struct CloudLibraryView: View {
     @State private var files: [CloudMedia] = []
     @State private var error: String?
     @State private var loading = false
+    @State private var search = ""
+    @State private var selecting = false
+    @State private var selected = Set<String>()
+    @State private var transferring = false
+    @State private var message: String?
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 3)
 
     var body: some View {
@@ -210,25 +293,84 @@ struct CloudLibraryView: View {
                 } description: {
                     Text(error)
                 }
-            } else if files.isEmpty {
+            } else if filteredFiles.isEmpty {
                 ContentUnavailableView("Нет фотографий", systemImage: "photo")
             } else {
                 ScrollView {
                     LazyVGrid(columns: columns, spacing: 2) {
-                        ForEach(files) { media in
-                            NavigationLink {
-                                CloudPhotoView(media: media)
-                            } label: {
-                                CloudThumbnail(media: media)
+                        ForEach(filteredFiles) { media in
+                            if selecting {
+                                Button {
+                                    if selected.contains(media.id) { selected.remove(media.id) }
+                                    else { selected.insert(media.id) }
+                                } label: {
+                                    CloudThumbnail(media: media)
+                                        .overlay(alignment: .bottomTrailing) {
+                                            SelectionMark(selected: selected.contains(media.id))
+                                        }
+                                }
+                                .buttonStyle(.plain)
+                            } else {
+                                NavigationLink {
+                                    CloudPhotoView(media: media)
+                                } label: {
+                                    CloudThumbnail(media: media)
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                 }
                 .refreshable { await load() }
             }
         }
+        .searchable(text: $search, prompt: "Поиск фото и видео")
+        .toolbar {
+            Button(selecting ? "Готово" : "Выбрать") {
+                selecting.toggle()
+                if !selecting { selected.removeAll() }
+            }
+            .disabled(files.isEmpty || transferring)
+        }
+        .safeAreaInset(edge: .bottom) {
+            if selecting {
+                VStack {
+                    if let message { Text(message).font(.footnote) }
+                    Button("Сохранить на телефон: \(selected.count)") {
+                        Task { await downloadSelection() }
+                    }
+                    .homeDropActionStyle()
+                    .disabled(selected.isEmpty || transferring)
+                }
+                .padding()
+                .frame(maxWidth: .infinity)
+                .background(.regularMaterial)
+            }
+        }
         .task(id: connection.isConnected) { await load() }
+    }
+
+    private var filteredFiles: [CloudMedia] {
+        files.filter { search.isEmpty || $0.file.name.localizedCaseInsensitiveContains(search) }
+    }
+
+    private func downloadSelection() async {
+        transferring = true
+        defer { transferring = false }
+        var completed = 0
+        let total = selected.count
+        do {
+            for media in files where selected.contains(media.id) {
+                try await connection.saveToPhotoLibrary(media.file, isVideo: media.isVideo)
+                completed += 1
+                selected.remove(media.id)
+                message = "Сохранено: \(completed) из \(total)"
+            }
+            selected.removeAll()
+            message = "Сохранено материалов: \(completed)"
+        } catch {
+            message = "Сохранено \(completed). Ошибка: \(error.localizedDescription)"
+        }
     }
 
     private func load() async {

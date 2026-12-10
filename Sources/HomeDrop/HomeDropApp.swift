@@ -4,6 +4,7 @@ import SwiftUI
 @main
 struct HomeDropApp: App {
     @AppStorage("appearance") private var appearance = "system"
+    @Environment(\.scenePhase) private var scenePhase
     @State private var connection: CloudConnection
     @State private var backup: MediaBackup
 
@@ -44,6 +45,10 @@ struct HomeDropApp: App {
                     await connection.connect()
                     backup.schedule()
                     await backup.runIfDue()
+                }
+                .onChange(of: scenePhase) { _, phase in
+                    guard phase == .active else { return }
+                    Task { await backup.runIfDue() }
                 }
         }
     }
