@@ -64,6 +64,12 @@ final class MediaBackup {
                 throw ConnectionError.server("Для резервной копии нужен полный доступ к медиатеке.")
             }
             await connection.connect()
+            if connection.needsUnlock && !connection.deviceName.isEmpty {
+                let password = try FolderPasswordStore().load(
+                    address: connection.address, device: connection.deviceName
+                )
+                if let password { await connection.unlock(password: password) }
+            }
             guard connection.isConnected else {
                 throw ConnectionError.server(connection.errorMessage ?? "Сервер недоступен")
             }
@@ -105,7 +111,8 @@ final class MediaBackup {
                     uploadedCount += 1
                 }
                 completedCount += 1
-                status = "Проверено \(completedCount) из \(totalCount), скопировано \(uploadedCount)"
+                status = "Проверено \(completedCount) из \(totalCount), "
+                    + "скопировано \(uploadedCount)"
             }
             defaults.set(Date(), forKey: completionKey)
             status = "Готово: проверено \(completedCount), скопировано \(uploadedCount)"

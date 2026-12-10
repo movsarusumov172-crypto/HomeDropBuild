@@ -8,6 +8,8 @@ struct SettingsView: View {
     @State private var deviceName = ""
     @State private var password = ""
     @State private var claimExisting = false
+    @State private var rememberPassword = false
+    @State private var passwordMessage: String?
 
     var body: some View {
         Form {
@@ -27,12 +29,28 @@ struct SettingsView: View {
                 TextField("Имя нового устройства", text: $deviceName)
                 Toggle("Использовать существующую папку", isOn: $claimExisting)
                 SecureField("Пароль папки, если установлен", text: $password)
+                Toggle("Запомнить пароль для резервного копирования", isOn: $rememberPassword)
+                if address.lowercased().hasPrefix("http://") {
+                    Text("При HTTP пароль и файлы передаются без шифрования в локальной сети.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
                 Button("Зарегистрировать устройство") {
                     connection.address = address
                     Task {
-                        await connection.register(
+                        let registered = await connection.register(
                             name: deviceName, claimExisting: claimExisting, password: password
                         )
+                        if registered && rememberPassword && !password.isEmpty {
+                            do {
+                                try FolderPasswordStore().save(
+                                    password,
+                                    address: connection.address,
+                                    device: connection.deviceName
+                                )
+                                passwordMessage = "Пароль сохранён в связке ключей iPhone."
+                            } catch { passwordMessage = error.localizedDescription }
+                        }
                         password = ""
                     }
                 }
@@ -40,11 +58,32 @@ struct SettingsView: View {
                 Button("Разблокировать папку") {
                     connection.address = address
                     Task {
-                        await connection.unlock(password: password)
+                        let unlocked = await connection.unlock(password: password)
+                        if unlocked && rememberPassword {
+                            do {
+                                try FolderPasswordStore().save(
+                                    password,
+                                    address: connection.address,
+                                    device: connection.deviceName
+                                )
+                                passwordMessage = "Пароль сохранён в связке ключей iPhone."
+                            } catch { passwordMessage = error.localizedDescription }
+                        }
                         password = ""
                     }
                 }
                 .disabled(password.isEmpty)
+                Button("Забыть сохранённый пароль") {
+                    do {
+                        try FolderPasswordStore().remove(
+                            address: connection.address, device: connection.deviceName
+                        )
+                        rememberPassword = false
+                        passwordMessage = "Пароль удалён из связки ключей."
+                    } catch { passwordMessage = error.localizedDescription }
+                }
+                .disabled(connection.deviceName.isEmpty)
+                if let passwordMessage { Text(passwordMessage).font(.footnote) }
                 if let error = connection.errorMessage {
                     Text(error).foregroundStyle(.red)
                 }

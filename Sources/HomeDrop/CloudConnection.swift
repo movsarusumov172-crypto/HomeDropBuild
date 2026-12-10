@@ -88,12 +88,17 @@ final class CloudConnection {
     var address = UserDefaults.standard.string(forKey: "serverAddress")
         ?? "http://192.168.0.57:8090" {
         didSet {
-            if address != oldValue { isConnected = false }
+            if address != oldValue {
+                isConnected = false
+                deviceName = ""
+                needsUnlock = false
+            }
         }
     }
     var deviceName = ""
     var errorMessage: String?
     var isConnected = false
+    var needsUnlock = false
 
     static func validatedServerURL(_ address: String) -> URL? {
         guard let components = URLComponents(string: address),
@@ -112,14 +117,16 @@ final class CloudConnection {
     private var baseURL: URL? { Self.validatedServerURL(address) }
 
     func connect() async {
+        needsUnlock = false
         do {
             let device: CurrentDevice = try await request(path: "/api/me")
+            deviceName = device.name
             guard !device.isLocked || device.isUnlocked else {
+                needsUnlock = true
                 throw ConnectionError.server(
                     "Папка защищена паролем. Разблокируйте её в настройках."
                 )
             }
-            deviceName = device.name
             isConnected = true
             errorMessage = nil
             UserDefaults.standard.set(address, forKey: "serverAddress")
@@ -129,7 +136,8 @@ final class CloudConnection {
         }
     }
 
-    func register(name: String, claimExisting: Bool, password: String) async {
+    @discardableResult
+    func register(name: String, claimExisting: Bool, password: String) async -> Bool {
         do {
             let registration = Registration(
                 name: name, claimExisting: claimExisting, password: password
@@ -137,18 +145,23 @@ final class CloudConnection {
             let body = try JSONEncoder().encode(registration)
             let _: RegisteredDevice = try await request(path: "/api/devices", body: body)
             await connect()
+            return isConnected
         } catch {
             errorMessage = error.localizedDescription
+            return false
         }
     }
 
-    func unlock(password: String) async {
+    @discardableResult
+    func unlock(password: String) async -> Bool {
         do {
             let body = try JSONEncoder().encode(["password": password])
             let _: UnlockResponse = try await request(path: "/api/unlock", body: body)
             await connect()
+            return isConnected
         } catch {
             errorMessage = error.localizedDescription
+            return false
         }
     }
 

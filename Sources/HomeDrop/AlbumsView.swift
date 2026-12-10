@@ -178,21 +178,100 @@ struct PhoneAlbumsView: View {
 
 struct PhoneAlbumDetailView: View {
     let album: PhoneAlbum
+    @State private var assets: [PHAsset] = []
+    @State private var library: [PHAsset] = []
+    @State private var selecting = false
+    @State private var error: String?
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 3)
 
     var body: some View {
         ScrollView {
             LazyVGrid(columns: columns, spacing: 2) {
-                ForEach(album.assets, id: \.localIdentifier) { asset in
+                ForEach(assets, id: \.localIdentifier) { asset in
                     NavigationLink {
                         PhonePhotoView(asset: asset)
                     } label: {
                         PhoneThumbnail(asset: asset, size: 400)
                     }
                     .buttonStyle(.plain)
+                    .contextMenu {
+                        if album.collection.canPerform(.removeContent) {
+                            Button("Убрать из альбома", role: .destructive) {
+                                Task { await update(asset, adding: false) }
+                            }
+                        }
+                    }
                 }
             }
         }
         .navigationTitle(album.collection.localizedTitle ?? "Альбом")
+        .toolbar {
+            if album.collection.canPerform(.addContent) {
+                Button("Добавить", systemImage: "plus") { selecting = true }
+            }
+        }
+        .sheet(isPresented: $selecting) {
+            NavigationStack {
+                List(library, id: \.localIdentifier) { asset in
+                    Button {
+                        Task { await update(asset, adding: true) }
+                    } label: {
+                        HStack {
+                            PhoneThumbnail(asset: asset, size: 120)
+                                .frame(width: 48, height: 48)
+                            if let date = asset.creationDate {
+                                Text(date, format: .dateTime.day().month().year())
+                            } else {
+                                Text("Без даты")
+                            }
+                            Spacer()
+                            if assets.contains(where: {
+                                $0.localIdentifier == asset.localIdentifier
+                            }) {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+                .navigationTitle("Добавить фотографии")
+                .toolbar { Button("Готово") { selecting = false } }
+            }
+        }
+        .alert("Ошибка", isPresented: Binding(
+            get: { error != nil }, set: { if !$0 { error = nil } }
+        )) {
+            Button("Хорошо", role: .cancel) {}
+        } message: { Text(error ?? "Неизвестная ошибка") }
+        .task {
+            reload()
+            let result = PHAsset.fetchAssets(with: nil)
+            var loaded: [PHAsset] = []
+            result.enumerateObjects { asset, _, _ in loaded.append(asset) }
+            library = loaded
+        }
+    }
+
+    private func reload() {
+        let result = PHAsset.fetchAssets(in: album.collection, options: nil)
+        var loaded: [PHAsset] = []
+        result.enumerateObjects { asset, _, _ in loaded.append(asset) }
+        assets = loaded
+    }
+
+    private func update(_ asset: PHAsset, adding: Bool) async {
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                guard let request = PHAssetCollectionChangeRequest(for: album.collection) else {
+                    return
+                }
+                if adding { request.addAssets([asset] as NSArray) }
+                else { request.removeAssets([asset] as NSArray) }
+            }
+            reload()
+            let exists = assets.contains { $0.localIdentifier == asset.localIdentifier }
+            if exists != adding {
+                throw ConnectionError.server("Не удалось изменить содержимое альбома")
+            }
+        } catch { self.error = error.localizedDescription }
     }
 }
