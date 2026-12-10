@@ -22,6 +22,11 @@ struct PhoneAlbum: Identifiable {
 struct PhoneAlbumsView: View {
     @State private var albums: [PhoneAlbum] = []
     @State private var authorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+    @State private var creating = false
+    @State private var renaming: PhoneAlbum?
+    @State private var deleting: PhoneAlbum?
+    @State private var name = ""
+    @State private var error: String?
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 14), count: 2)
 
     var body: some View {
@@ -46,6 +51,17 @@ struct PhoneAlbumsView: View {
                                 }
                             }
                             .buttonStyle(.plain)
+                            .contextMenu {
+                                if album.collection.canPerform(.rename) {
+                                    Button("Переименовать") {
+                                        name = album.collection.localizedTitle ?? ""
+                                        renaming = album
+                                    }
+                                }
+                                if album.collection.canPerform(.delete) {
+                                    Button("Удалить альбом", role: .destructive) { deleting = album }
+                                }
+                            }
                         }
                     }
                     .padding()
@@ -54,20 +70,87 @@ struct PhoneAlbumsView: View {
                 ContentUnavailableView("Нет доступа к фотографиям", systemImage: "photo")
             }
         }
+        .toolbar {
+            Button("Создать альбом", systemImage: "plus") { name = ""; creating = true }
+                .disabled(authorization != .authorized && authorization != .limited)
+        }
+        .alert("Новый альбом", isPresented: $creating) {
+            TextField("Название", text: $name)
+            Button("Создать") { Task { await create() } }
+            Button("Отмена", role: .cancel) {}
+        }
+        .alert("Переименовать альбом", isPresented: Binding(
+            get: { renaming != nil }, set: { if !$0 { renaming = nil } }
+        )) {
+            TextField("Название", text: $name)
+            Button("Сохранить") {
+                if let album = renaming { Task { await rename(album) } }
+            }
+            Button("Отмена", role: .cancel) {}
+        }
+        .alert("Удалить альбом?", isPresented: Binding(
+            get: { deleting != nil }, set: { if !$0 { deleting = nil } }
+        )) {
+            Button("Удалить", role: .destructive) {
+                if let album = deleting { Task { await delete(album) } }
+            }
+            Button("Отмена", role: .cancel) {}
+        } message: { Text("Фотографии останутся в медиатеке телефона.") }
+        .alert("Ошибка", isPresented: Binding(
+            get: { error != nil }, set: { if !$0 { error = nil } }
+        )) {
+            Button("Хорошо", role: .cancel) {}
+        } message: { Text(error ?? "Неизвестная ошибка") }
         .task {
             authorization = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
             guard authorization == .authorized || authorization == .limited else { return }
-            let collections = PHAssetCollection.fetchAssetCollections(
-                with: .album, subtype: .albumRegular, options: nil
-            )
-            var result: [PhoneAlbum] = []
-            collections.enumerateObjects { collection, _, _ in
-                let fetch = PHAsset.fetchAssets(in: collection, options: nil)
-                var assets: [PHAsset] = []
-                fetch.enumerateObjects { asset, _, _ in assets.append(asset) }
-                result.append(PhoneAlbum(collection: collection, assets: assets))
+            reload()
+        }
+    }
+
+    private func reload() {
+        let collections = PHAssetCollection.fetchAssetCollections(
+            with: .album, subtype: .albumRegular, options: nil
+        )
+        var result: [PhoneAlbum] = []
+        collections.enumerateObjects { collection, _, _ in
+            let fetch = PHAsset.fetchAssets(in: collection, options: nil)
+            var assets: [PHAsset] = []
+            fetch.enumerateObjects { asset, _, _ in assets.append(asset) }
+            result.append(PhoneAlbum(collection: collection, assets: assets))
+        }
+        albums = result
+    }
+
+    private func create() async {
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { error = "Введите название альбома"; return }
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: title)
             }
-            albums = result
+            reload()
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private func rename(_ album: PhoneAlbum) async {
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { error = "Введите название альбома"; return }
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                PHAssetCollectionChangeRequest(for: album.collection)?.title = title
+            }
+            reload()
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private func delete(_ album: PhoneAlbum) async {
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                PHAssetCollectionChangeRequest.deleteAssetCollections([album.collection] as NSArray)
+            }
+            reload()
+        } catch { self.error = error.localizedDescription }
         }
     }
 }
