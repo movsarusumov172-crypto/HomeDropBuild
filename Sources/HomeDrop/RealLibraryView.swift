@@ -16,6 +16,11 @@ struct LibraryView: View {
     }
 }
 
+private struct OpenPhoneAsset: Identifiable {
+    let asset: PHAsset
+    var id: String { asset.localIdentifier }
+}
+
 struct PhoneLibraryView: View {
     @Binding var position: String?
     @AppStorage("mediaGridColumns") private var columnCount = GalleryGrid.defaultColumns
@@ -40,6 +45,7 @@ struct PhoneLibraryView: View {
     @State private var actionError: String?
     @State private var albumAssets: [PHAsset] = []
     @State private var sharingProgress: String?
+    @State private var openedAsset: OpenPhoneAsset?
     private var columns: [GridItem] { GalleryGrid.items(columnCount) }
 
     var body: some View {
@@ -147,9 +153,12 @@ struct PhoneLibraryView: View {
         .task {
             authorization = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
             guard authorization == .authorized || authorization == .limited else { return }
-            reloadAssets()
+            await reloadAssets()
         }
         .task(id: "\(search):\(assets.count)") { await searchAssets() }
+        .navigationDestination(item: $openedAsset) { item in
+            PhonePhotoView(asset: item.asset, assets: filteredAssets)
+        }
         .sheet(item: $share, onDismiss: clearShare) { item in
             GalleryShareSheet(files: item.files)
         }
@@ -189,24 +198,21 @@ struct PhoneLibraryView: View {
         sectionIDs = sections.flatMap { $0.items.map(\.localIdentifier) }
     }
 
-    @ViewBuilder
     private func phoneTile(_ asset: PHAsset) -> some View {
-        if selecting {
-            Button { toggle(asset.localIdentifier) } label: {
-                PhoneThumbnail(asset: asset, size: 400)
-                    .overlay(alignment: .bottomTrailing) {
+        Button {
+            if selecting { toggle(asset.localIdentifier) }
+            else { openedAsset = OpenPhoneAsset(asset: asset) }
+        } label: {
+            PhoneThumbnail(asset: asset, size: 400)
+                .overlay(alignment: .bottomTrailing) {
+                    if selecting {
                         SelectionMark(selected: selected.contains(asset.localIdentifier))
                     }
-            }
-            .buttonStyle(.plain)
-        } else {
-            NavigationLink {
-                PhonePhotoView(asset: asset, assets: filteredAssets)
-            } label: {
-                PhoneThumbnail(asset: asset, size: 400)
-            }
-            .buttonStyle(.plain)
-            .contextMenu {
+                }
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            if !selecting {
                 Button("Выбрать", systemImage: "checkmark.circle") {
                     selecting = true
                     selected = [asset.localIdentifier]
@@ -233,9 +239,9 @@ struct PhoneLibraryView: View {
                 Button("Удалить с телефона", systemImage: "trash", role: .destructive) {
                     pendingDeletion = [asset]
                 }
-            } preview: {
-                PhoneContextPreview(asset: asset)
             }
+        } preview: {
+            PhoneContextPreview(asset: asset)
         }
     }
 
@@ -274,12 +280,16 @@ struct PhoneLibraryView: View {
         shareDirectory = nil
     }
 
-    private func reloadAssets() {
-        let options = PHFetchOptions()
-        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]
-        let result = PHAsset.fetchAssets(with: options)
-        var loaded: [PHAsset] = []
-        result.enumerateObjects { asset, _, _ in loaded.append(asset) }
+    private func reloadAssets() async {
+        let loaded = await Task.detached(priority: .userInitiated) {
+            let options = PHFetchOptions()
+            options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]
+            let result = PHAsset.fetchAssets(with: options)
+            var assets: [PHAsset] = []
+            result.enumerateObjects { asset, _, _ in assets.append(asset) }
+            return assets
+        }.value
+        guard !Task.isCancelled else { return }
         assets = loaded
         updateSearchResults()
     }
@@ -288,7 +298,7 @@ struct PhoneLibraryView: View {
         guard !targets.isEmpty else { return }
         transferring = true
         sharingProgress = "Подготовка копий…"
-        defer { transferring = false; sharingProgress = nil; reloadAssets() }
+        defer { transferring = false; sharingProgress = nil }
         var completed = 0
         do {
             for asset in targets {
@@ -318,6 +328,7 @@ struct PhoneLibraryView: View {
             actionError = "Создано копий \(completed) из \(targets.count): "
                 + error.localizedDescription
         }
+        await reloadAssets()
     }
 
     private func shareAssets(_ targets: [PHAsset]) async {
@@ -710,6 +721,7 @@ struct CloudLibraryView: View {
     @State private var actionError: String?
     @State private var albumMedia: [CloudMedia] = []
     @State private var sharingProgress: String?
+    @State private var openedMedia: CloudMedia?
     private var columns: [GridItem] { GalleryGrid.items(columnCount) }
 
     var body: some View {
@@ -827,6 +839,9 @@ struct CloudLibraryView: View {
         .task(id: libraryRevision) {
             await load()
         }
+        .navigationDestination(item: $openedMedia) { media in
+            CloudPhotoView(media: media, items: filteredFiles)
+        }
         .sheet(item: $share, onDismiss: clearShare) { item in
             GalleryShareSheet(files: item.files)
         }
@@ -880,27 +895,23 @@ struct CloudLibraryView: View {
         sectionIDs = sections.flatMap { $0.items.map(\.id) }
     }
 
-    @ViewBuilder
     private func cloudTile(_ media: CloudMedia) -> some View {
-        if selecting {
-            Button {
+        Button {
+            if selecting {
                 if selected.contains(media.id) { selected.remove(media.id) }
                 else { selected.insert(media.id) }
-            } label: {
-                CloudThumbnail(media: media)
-                    .overlay(alignment: .bottomTrailing) {
+            } else { openedMedia = media }
+        } label: {
+            CloudThumbnail(media: media)
+                .overlay(alignment: .bottomTrailing) {
+                    if selecting {
                         SelectionMark(selected: selected.contains(media.id))
                     }
-            }
-            .buttonStyle(.plain)
-        } else {
-            NavigationLink {
-                CloudPhotoView(media: media, items: filteredFiles)
-            } label: {
-                CloudThumbnail(media: media)
-            }
-            .buttonStyle(.plain)
-            .contextMenu {
+                }
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            if !selecting {
                 Button("Выбрать", systemImage: "checkmark.circle") {
                     selecting = true
                     selected = [media.id]
@@ -923,9 +934,9 @@ struct CloudLibraryView: View {
                     }
                 }
                 Button("Информация", systemImage: "info.circle") { infoMedia = media }
-            } preview: {
-                CloudContextPreview(media: media)
             }
+        } preview: {
+            CloudContextPreview(media: media)
         }
     }
 
@@ -1059,7 +1070,7 @@ struct CloudThumbnail: View {
         SquareMediaFrame { size in
             Group {
                 if media.isVideo {
-                    CloudVideoThumbnail(url: connection.mediaURL(for: media.file), size: size)
+                    CloudVideoThumbnail(media: media, size: size)
                 } else {
                     CloudImageThumbnail(media: media, size: size)
                 }
@@ -1110,7 +1121,7 @@ struct CloudImageThumbnail: View {
 
 struct CloudVideoThumbnail: View {
     @Environment(CloudConnection.self) private var connection
-    let url: URL?
+    let media: CloudMedia
     let size: CGSize
     @State private var image: UIImage?
     @State private var duration: String?
@@ -1131,13 +1142,25 @@ struct CloudVideoThumbnail: View {
                 .foregroundStyle(.white)
                 .shadow(radius: 3)
         }
-        .task(id: url) {
-            guard let url else { return }
+        .task(id: media.id) {
+            guard let url = connection.mediaURL(for: media.file) else { return }
             do {
-                let result = try await connection.videoThumbnail(url: url)
+                image = try await connection.thumbnail(for: media.file, fallbackToOriginal: false)
                 guard !Task.isCancelled else { return }
-                image = result.0
-                if let seconds = result.1 { duration = formatMediaDuration(seconds) }
+                if let seconds = try await connection.videoDuration(url: url) {
+                    duration = formatMediaDuration(seconds)
+                }
+            } catch ThumbnailError.unavailable {
+                do {
+                    let result = try await connection.videoThumbnail(url: url)
+                    guard !Task.isCancelled else { return }
+                    image = result.0
+                    if let seconds = result.1 { duration = formatMediaDuration(seconds) }
+                } catch {
+                    if !Task.isCancelled {
+                        NSLog("Не удалось загрузить миниатюру видео: %@", error.localizedDescription)
+                    }
+                }
             } catch {
                 if !Task.isCancelled {
                     NSLog("Не удалось загрузить миниатюру видео: %@", error.localizedDescription)

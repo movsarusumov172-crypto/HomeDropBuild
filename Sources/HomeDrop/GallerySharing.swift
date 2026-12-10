@@ -111,11 +111,13 @@ struct CloudContextPreview: View {
                     guard let url = connection.mediaURL(for: media.file) else {
                         throw ConnectionError.invalidAddress
                     }
-                    let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
-                    generator.appliesPreferredTrackTransform = true
-                    generator.maximumSize = CGSize(width: 800, height: 800)
-                    let frame = try await generator.image(at: .zero)
-                    image = UIImage(cgImage: frame.image)
+                    do {
+                        image = try await connection.thumbnail(
+                            for: media.file, fallbackToOriginal: false
+                        )
+                    } catch ThumbnailError.unavailable {
+                        image = try await connection.videoThumbnail(url: url).0
+                    }
                 } else {
                     image = try await connection.thumbnail(for: media.file)
                 }

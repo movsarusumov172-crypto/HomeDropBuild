@@ -3,6 +3,10 @@ import Foundation
 import ImageIO
 import UIKit
 
+enum ThumbnailError: Error {
+    case unavailable
+}
+
 actor CloudThumbnails {
     private final class CachedImage {
         let image: UIImage
@@ -34,7 +38,8 @@ actor CloudThumbnails {
     func clear() { cache.removeAllObjects() }
 
     func photo(
-        url: URL, file: CloudFile, session: URLSession, scope: String, maxPixels: Int
+        url: URL, file: CloudFile, session: URLSession, scope: String, maxPixels: Int,
+        fallbackToOriginal: Bool
     ) async throws -> UIImage {
         let key = "\(scope)|\(url.absoluteString)|\(file.size)|\(file.modifiedAtMs)|\(maxPixels)"
         if let cached = cache.object(forKey: key as NSString), !cached.requiresRevalidation {
@@ -45,11 +50,40 @@ actor CloudThumbnails {
         try Task.checkCancellation()
         let cached = cache.object(forKey: key as NSString)
         if let cached, !cached.requiresRevalidation { return cached.image }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        var target = url
+        if maxPixels <= 400, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            var items = components.queryItems ?? []
+            items.append(URLQueryItem(name: "thumbnail", value: "1"))
+            components.queryItems = items
+            guard let thumbnailURL = components.url else { throw ConnectionError.invalidAddress }
+            target = thumbnailURL
+        }
+        var request = URLRequest(url: target, cachePolicy: .reloadIgnoringLocalCacheData)
+        if !fallbackToOriginal && target != url {
+            var probe = request
+            probe.httpMethod = "HEAD"
+            let (_, response) = try await session.data(for: probe)
+            guard let http = response as? HTTPURLResponse else {
+                throw ConnectionError.server("Сервер вернул неизвестный ответ")
+            }
+            if http.statusCode == 415 { throw ThumbnailError.unavailable }
+            guard (200..<300).contains(http.statusCode) else {
+                throw ConnectionError.server("Не удалось загрузить миниатюру: HTTP \(http.statusCode)")
+            }
+            if http.value(forHTTPHeaderField: "X-HomeDrop-Thumbnail") != "1" {
+                throw ThumbnailError.unavailable
+            }
+        }
         if let modified = cached?.lastModified {
             request.setValue(modified, forHTTPHeaderField: "If-Modified-Since")
         }
-        let (download, response) = try await session.download(for: request)
+        var (download, response) = try await session.download(for: request)
+        if let http = response as? HTTPURLResponse, http.statusCode == 415, target != url {
+            removeTemporaryFile(download)
+            guard fallbackToOriginal else { throw ThumbnailError.unavailable }
+            request.url = url
+            (download, response) = try await session.download(for: request)
+        }
         defer { removeTemporaryFile(download) }
         guard let http = response as? HTTPURLResponse else {
             throw ConnectionError.server("Сервер вернул неизвестный ответ")
@@ -65,6 +99,7 @@ actor CloudThumbnails {
         if policy.contains("no-store") { cache.removeObject(forKey: key as NSString) }
         try Task.checkCancellation()
         guard let source = CGImageSourceCreateWithURL(download as CFURL, nil) else {
+            if !fallbackToOriginal { throw ThumbnailError.unavailable }
             throw ConnectionError.server("Не удалось прочитать изображение")
         }
         let options: [CFString: Any] = [
@@ -102,6 +137,13 @@ actor CloudThumbnails {
         } onCancel: { generator.cancelAllCGImageGeneration() }
         try Task.checkCancellation()
         return (UIImage(cgImage: result.image), duration.isFinite && duration >= 0 ? duration : nil)
+    }
+
+    func videoDuration(url: URL) async throws -> TimeInterval? {
+        try await acquire()
+        defer { release() }
+        let duration = try await AVURLAsset(url: url).load(.duration).seconds
+        return duration.isFinite && duration >= 0 ? duration : nil
     }
 
     private func acquire() async throws {

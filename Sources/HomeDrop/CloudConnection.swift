@@ -369,15 +369,22 @@ final class CloudConnection {
         return URL(string: file.url, relativeTo: baseURL)?.absoluteURL
     }
 
-    func thumbnail(for file: CloudFile, maxPixels: Int = 400) async throws -> UIImage {
+    func thumbnail(
+        for file: CloudFile, maxPixels: Int = 400, fallbackToOriginal: Bool = true
+    ) async throws -> UIImage {
         guard let url = mediaURL(for: file) else { throw ConnectionError.invalidAddress }
         return try await thumbnails.photo(
-            url: url, file: file, session: session, scope: deviceName, maxPixels: maxPixels
+            url: url, file: file, session: session, scope: deviceName, maxPixels: maxPixels,
+            fallbackToOriginal: fallbackToOriginal
         )
     }
 
     func videoThumbnail(url: URL) async throws -> (UIImage, TimeInterval?) {
         try await thumbnails.video(url: url)
+    }
+
+    func videoDuration(url: URL) async throws -> TimeInterval? {
+        try await thumbnails.videoDuration(url: url)
     }
 
     func clearThumbnails() async {
