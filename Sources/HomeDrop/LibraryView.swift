@@ -1,3 +1,4 @@
+import Photos
 import SwiftUI
 
 struct DemoNotice: View {
@@ -30,7 +31,7 @@ struct PhotoTile: View {
     }
 }
 
-struct LibraryView: View {
+struct DemoLibraryView: View {
     let space: StorageSpace
     @State private var search = ""
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 3)
