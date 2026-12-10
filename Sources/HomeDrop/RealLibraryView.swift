@@ -16,9 +16,25 @@ struct LibraryView: View {
     }
 }
 
-private struct OpenPhoneAsset: Identifiable {
+private struct OpenPhoneAsset: Hashable {
     let asset: PHAsset
     var id: String { asset.localIdentifier }
+
+    static func == (left: OpenPhoneAsset, right: OpenPhoneAsset) -> Bool {
+        left.id == right.id
+    }
+
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
+}
+
+private struct OpenCloudMedia: Hashable {
+    let media: CloudMedia
+
+    static func == (left: OpenCloudMedia, right: OpenCloudMedia) -> Bool {
+        left.media.id == right.media.id
+    }
+
+    func hash(into hasher: inout Hasher) { hasher.combine(media.id) }
 }
 
 struct PhoneLibraryView: View {
@@ -729,7 +745,7 @@ struct CloudLibraryView: View {
     @State private var actionError: String?
     @State private var albumMedia: [CloudMedia] = []
     @State private var sharingProgress: String?
-    @State private var openedMedia: CloudMedia?
+    @State private var openedMedia: OpenCloudMedia?
     private var columns: [GridItem] { GalleryGrid.items(columnCount) }
 
     private var galleryContent: some View {
@@ -855,8 +871,8 @@ struct CloudLibraryView: View {
         .task(id: libraryRevision) {
             await load()
         }
-        .navigationDestination(item: $openedMedia) { media in
-            CloudPhotoView(media: media, items: filteredFiles)
+        .navigationDestination(item: $openedMedia) { item in
+            CloudPhotoView(media: item.media, items: filteredFiles)
         }
         .sheet(item: $share, onDismiss: clearShare) { item in
             GalleryShareSheet(files: item.files)
@@ -916,7 +932,7 @@ struct CloudLibraryView: View {
             if selecting {
                 if selected.contains(media.id) { selected.remove(media.id) }
                 else { selected.insert(media.id) }
-            } else { openedMedia = media }
+            } else { openedMedia = OpenCloudMedia(media: media) }
         } label: {
             CloudThumbnail(media: media)
                 .overlay(alignment: .bottomTrailing) {
