@@ -36,7 +36,11 @@ enum ConnectionError: LocalizedError {
 @Observable
 final class CloudConnection {
     var address = UserDefaults.standard.string(forKey: "serverAddress")
-        ?? "http://192.168.0.57:8090"
+        ?? "http://192.168.0.57:8090" {
+        didSet {
+            if address != oldValue { isConnected = false }
+        }
+    }
     var deviceName = ""
     var errorMessage: String?
     var isConnected = false
