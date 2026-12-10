@@ -1,0 +1,59 @@
+import SwiftUI
+
+private enum AppTab: Hashable {
+    case albums, library, files, settings
+}
+
+struct HomeView: View {
+    @State private var space: StorageSpace = .nas
+    @State private var tab: AppTab = .library
+
+    var body: some View {
+        TabView(selection: $tab) {
+            NavigationStack {
+                AlbumsView(space: space)
+                    .navigationTitle("Альбомы")
+                    .toolbar { spacePicker }
+            }
+            .tabItem { Label("Альбомы", systemImage: "square.stack") }
+            .tag(AppTab.albums)
+
+            NavigationStack {
+                LibraryView(space: space)
+                    .navigationTitle("Медиатека")
+                    .toolbar { spacePicker }
+            }
+            .tabItem { Label("Медиатека", systemImage: "photo.on.rectangle") }
+            .tag(AppTab.library)
+
+            NavigationStack {
+                FilesView(space: space)
+                    .navigationTitle("Файлы")
+                    .toolbar { spacePicker }
+            }
+            .tabItem { Label("Файлы", systemImage: "folder") }
+            .tag(AppTab.files)
+
+            NavigationStack {
+                SettingsView()
+                    .navigationTitle("Настройки")
+                    .toolbar { spacePicker }
+            }
+            .tabItem { Label("Настройки", systemImage: "gearshape") }
+            .tag(AppTab.settings)
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var spacePicker: some ToolbarContent {
+        ToolbarItem(placement: .principal) {
+            Picker("Пространство", selection: $space) {
+                ForEach(StorageSpace.allCases) { item in
+                    Text(item.rawValue).tag(item)
+                }
+            }
+            .pickerStyle(.segmented)
+            .frame(width: 190)
+        }
+    }
+}

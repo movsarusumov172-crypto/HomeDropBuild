@@ -1,0 +1,33 @@
+name: iOS
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build for iPhone
+        run: |
+          xcodebuild build \
+            -project HomeDrop.xcodeproj \
+            -scheme HomeDrop \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p build/ipa/Payload
+          cp -R build/DerivedData/Build/Products/Release-iphoneos/HomeDrop.app build/ipa/Payload/
+          cd build/ipa
+          zip -qry ../HomeDrop-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HomeDrop-unsigned-ipa
+          path: build/HomeDrop-unsigned.ipa
+          retention-days: 14
