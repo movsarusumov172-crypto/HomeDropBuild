@@ -48,6 +48,8 @@ private final class FakeServer: URLProtocol {
             responseBody = #"{"ok":true}"#
         case "/api/files/move":
             responseBody = #"{"ok":true}"#
+        case "/api/storage":
+            responseBody = #"{"total":1000,"free":400,"available":300}"#
         default:
             responseBody = "{}"
         }
@@ -170,6 +172,18 @@ final class CloudConnectionAPITests: XCTestCase {
         XCTAssertEqual(connection.mediaRevision, 3)
     }
 
+    func testReadsStorageCapacityFromServer() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FakeServer.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let connection = CloudConnection(session: session, uploadSession: session)
+        connection.address = "http://example.test:8090"
+        let storage = try await connection.storageInfo()
+        XCTAssertEqual(storage.total - storage.free, 600)
+        XCTAssertEqual(storage.available, 300)
+    }
+
     func testThumbnailDecodesLargeImageAtLimitedSize() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [FakeServer.self]
@@ -206,6 +220,29 @@ final class CloudConnectionAPITests: XCTestCase {
         let downloaded = try await connection.downloadFile(file)
         defer { removeTemporaryDirectory(downloaded.deletingLastPathComponent()) }
         XCTAssertEqual(try Data(contentsOf: downloaded), FakeServer.imageData)
+        let edited = Data("edited locally".utf8)
+        try edited.write(to: downloaded)
+        let second = try await connection.downloadFile(file)
+        XCTAssertNotEqual(downloaded, second)
+        XCTAssertEqual(try Data(contentsOf: downloaded), edited)
+        XCTAssertEqual(try Data(contentsOf: second), FakeServer.imageData)
         XCTAssertEqual(connection.transfers.records.first?.status, "completed")
+    }
+
+    func testRetryRejectsDifferentServerOrDevice() async throws {
+        let connection = CloudConnection()
+        connection.address = "http://example.test:8090"
+        connection.deviceName = "one"
+        connection.isConnected = true
+        let file = CloudFile(name: "a.jpg", size: 3, modifiedAtMs: 1, url: "/media/photo/a.jpg")
+        let retry = TransferRetry(
+            address: "http://example.test:8090", deviceName: "another", file: file, mode: "offline"
+        )
+        do {
+            try await connection.retryDownload(retry)
+            XCTFail("Повтор должен требовать исходное устройство")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("исходной папке"))
+        }
     }
 }

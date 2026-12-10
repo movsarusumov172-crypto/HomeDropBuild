@@ -6,12 +6,18 @@ import Photos
 import UniformTypeIdentifiers
 import UIKit
 
-struct CloudFile: Decodable, Identifiable {
+struct CloudFile: Codable, Identifiable {
     let name: String
     let size: Int64
     let modifiedAtMs: Double
     let url: String
     var id: String { url }
+}
+
+struct CloudStorageInfo: Decodable {
+    let total: Int64
+    let free: Int64
+    let available: Int64
 }
 
 struct CloudAlbumItem: Codable, Hashable {
@@ -129,6 +135,7 @@ enum ConnectionError: LocalizedError {
 @Observable
 final class CloudConnection {
     let transfers = TransferHistory()
+    private let maximumOfflineCopies = 10_000
     private let session: URLSession
     private let uploadSession: URLSession
 
@@ -232,6 +239,15 @@ final class CloudConnection {
     func files(kind: String) async throws -> [CloudFile] {
         let response: CloudFiles = try await request(path: "/api/files?kind=\(kind)")
         return response.files
+    }
+
+    func storageInfo() async throws -> CloudStorageInfo {
+        let info: CloudStorageInfo = try await request(path: "/api/storage")
+        guard info.total > 0, info.free >= 0, info.free <= info.total,
+              info.available >= 0, info.available <= info.free else {
+            throw ConnectionError.server("Сервер вернул неверные данные о хранилище")
+        }
+        return info
     }
 
     func folders() async throws -> [String] {
@@ -378,7 +394,10 @@ final class CloudConnection {
     }
 
     func saveToPhotoLibrary(_ file: CloudFile, isVideo: Bool) async throws {
-        let transfer = transfers.start(name: file.name, direction: "NAS → Телефон")
+        let retry = TransferRetry(
+            address: address, deviceName: deviceName, file: file, mode: isVideo ? "video" : "photo"
+        )
+        let transfer = transfers.start(name: file.name, direction: "NAS → Телефон", retry: retry)
         do {
             try await importToPhotoLibrary(file, isVideo: isVideo, transfer: transfer)
             transfers.finish(transfer)
@@ -434,7 +453,10 @@ final class CloudConnection {
     }
 
     func downloadFile(_ file: CloudFile) async throws -> URL {
-        let transfer = transfers.start(name: file.name, direction: "NAS → Телефон")
+        let retry = TransferRetry(
+            address: address, deviceName: deviceName, file: file, mode: "offline"
+        )
+        let transfer = transfers.start(name: file.name, direction: "NAS → Телефон", retry: retry)
         do {
             let url = try await downloadToOffline(file, transfer: transfer)
             transfers.finish(transfer)
@@ -442,6 +464,18 @@ final class CloudConnection {
         } catch {
             transfers.finish(transfer, error: error)
             throw error
+        }
+    }
+
+    func retryDownload(_ retry: TransferRetry) async throws {
+        guard isConnected, address == retry.address, deviceName == retry.deviceName else {
+            throw ConnectionError.server("Подключитесь к исходной папке и повторите попытку")
+        }
+        switch retry.mode {
+        case "photo": try await saveToPhotoLibrary(retry.file, isVideo: false)
+        case "video": try await saveToPhotoLibrary(retry.file, isVideo: true)
+        case "offline": _ = try await downloadFile(retry.file)
+        default: throw ConnectionError.server("Неизвестный тип передачи")
         }
     }
 
@@ -453,12 +487,22 @@ final class CloudConnection {
         try validate(response, data: Data())
         let directory = destination.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        if FileManager.default.fileExists(atPath: destination.path) {
-            _ = try FileManager.default.replaceItemAt(destination, withItemAt: download)
-        } else {
-            try FileManager.default.moveItem(at: download, to: destination)
+        let target = try availableOfflineURL(destination)
+        try FileManager.default.moveItem(at: download, to: target)
+        return target
+    }
+
+    private func availableOfflineURL(_ destination: URL) throws -> URL {
+        guard FileManager.default.fileExists(atPath: destination.path) else { return destination }
+        let folder = destination.deletingLastPathComponent()
+        let stem = destination.deletingPathExtension().lastPathComponent
+        let ext = destination.pathExtension
+        for number in 2...maximumOfflineCopies {
+            let name = ext.isEmpty ? "\(stem) (\(number))" : "\(stem) (\(number)).\(ext)"
+            let candidate = folder.appendingPathComponent(name)
+            if !FileManager.default.fileExists(atPath: candidate.path) { return candidate }
         }
-        return destination
+        throw ConnectionError.server("Слишком много локальных копий этого файла")
     }
 
     func uploadFile(at url: URL, checkForDuplicate: Bool = true) async throws -> Bool {

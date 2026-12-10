@@ -3,6 +3,8 @@ import SwiftUI
 struct TransferHistoryView: View {
     @Environment(CloudConnection.self) private var connection
     private let maximumEstimatedSeconds: TimeInterval = 365 * 24 * 60 * 60
+    @State private var retrying: UUID?
+    @State private var retryError: String?
 
     var body: some View {
         List {
@@ -12,6 +14,7 @@ struct TransferHistoryView: View {
             if let error = connection.transfers.storageError {
                 Text(error).foregroundStyle(.red)
             }
+            if let retryError { Text(retryError).foregroundStyle(.red) }
             if connection.transfers.records.isEmpty {
                 ContentUnavailableView("Нет передач", systemImage: "arrow.up.arrow.down")
             }
@@ -45,6 +48,13 @@ struct TransferHistoryView: View {
                         .buttonStyle(.borderless)
                         .font(.caption)
                     }
+                    if let retry = transfer.retry,
+                       ["failed", "interrupted", "cancelled"].contains(transfer.status) {
+                        Button("Повторить") {
+                            Task { await retryTransfer(retry, id: transfer.id) }
+                        }
+                        .disabled(retrying != nil)
+                    }
                     if let error = transfer.error {
                         Text(error).font(.caption).foregroundStyle(.red)
                     }
@@ -52,6 +62,13 @@ struct TransferHistoryView: View {
             }
         }
         .navigationTitle("Передачи")
+    }
+
+    private func retryTransfer(_ retry: TransferRetry, id: UUID) async {
+        retrying = id
+        defer { retrying = nil }
+        do { try await connection.retryDownload(retry); retryError = nil }
+        catch { retryError = error.localizedDescription }
     }
 
     private func status(_ value: String) -> String {

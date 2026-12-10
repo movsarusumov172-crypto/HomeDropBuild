@@ -12,6 +12,14 @@ struct TransferRecord: Codable, Identifiable {
     var completedBytes: Int64?
     var totalBytes: Int64?
     var bytesPerSecond: Double?
+    var retry: TransferRetry?
+}
+
+struct TransferRetry: Codable {
+    let address: String
+    let deviceName: String
+    let file: CloudFile
+    let mode: String
 }
 
 private struct TransferMeasurement {
@@ -50,9 +58,10 @@ final class TransferHistory {
         } catch { storageError = "Не удалось прочитать историю передач" }
     }
 
-    func start(name: String, direction: String) -> UUID {
+    func start(name: String, direction: String, retry: TransferRetry? = nil) -> UUID {
         let entry = TransferRecord(
-            id: UUID(), name: name, direction: direction, startedAt: Date(), status: "active"
+            id: UUID(), name: name, direction: direction, startedAt: Date(), status: "active",
+            retry: retry
         )
         records.insert(entry, at: 0)
         if records.count > maximumEntries { records.removeLast(records.count - maximumEntries) }

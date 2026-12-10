@@ -18,6 +18,7 @@ struct LibraryView: View {
 
 struct PhoneLibraryView: View {
     @Binding var position: String?
+    @AppStorage("mediaGridColumns") private var columnCount = GalleryGrid.defaultColumns
     @Environment(MediaBackup.self) private var backup
     @State private var assets: [PHAsset] = []
     @State private var authorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
@@ -27,7 +28,7 @@ struct PhoneLibraryView: View {
     @State private var message: String?
     @State private var search = ""
     @State private var searchMatches: Set<String>?
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 3)
+    private var columns: [GridItem] { GalleryGrid.items(columnCount) }
 
     var body: some View {
         Group {
@@ -60,6 +61,7 @@ struct PhoneLibraryView: View {
                     .scrollTargetLayout()
                 }
                 .scrollPosition(id: $position)
+                .modifier(GridMagnification(columns: $columnCount))
                 .overlay {
                     if assets.isEmpty {
                         ContentUnavailableView("Медиатека пуста", systemImage: "photo")
@@ -77,6 +79,7 @@ struct PhoneLibraryView: View {
         }
         .searchable(text: $search, prompt: "Имя файла")
         .toolbar {
+            GridScaleMenu(columns: $columnCount)
             Button(selecting ? "Готово" : "Выбрать") {
                 selecting.toggle()
                 if !selecting { selected.removeAll() }
@@ -414,6 +417,7 @@ struct PhoneOriginalView: View {
 
 struct CloudLibraryView: View {
     @Binding var position: String?
+    @AppStorage("mediaGridColumns") private var columnCount = GalleryGrid.defaultColumns
     @Environment(CloudConnection.self) private var connection
     @State private var files: [CloudMedia] = []
     @State private var error: String?
@@ -424,7 +428,7 @@ struct CloudLibraryView: View {
     @State private var transferring = false
     @State private var message: String?
     @State private var lockedFolders: [String] = []
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 3)
+    private var columns: [GridItem] { GalleryGrid.items(columnCount) }
 
     var body: some View {
         Group {
@@ -478,11 +482,13 @@ struct CloudLibraryView: View {
                     .scrollTargetLayout()
                 }
                 .scrollPosition(id: $position)
+                .modifier(GridMagnification(columns: $columnCount))
                 .refreshable { await load() }
             }
         }
         .searchable(text: $search, prompt: "Поиск фото и видео")
         .toolbar {
+            GridScaleMenu(columns: $columnCount)
             Button(selecting ? "Готово" : "Выбрать") {
                 selecting.toggle()
                 if !selecting { selected.removeAll() }

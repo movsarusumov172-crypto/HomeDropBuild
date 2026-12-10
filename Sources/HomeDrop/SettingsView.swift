@@ -11,6 +11,8 @@ struct SettingsView: View {
     @State private var claimExisting = false
     @State private var rememberPassword = false
     @State private var passwordMessage: String?
+    @State private var storage: CloudStorageInfo?
+    @State private var storageError: String?
 
     var body: some View {
         Form {
@@ -105,6 +107,20 @@ struct SettingsView: View {
                     Text("Тёмная").tag("dark")
                 }
             }
+            Section("Хранилище NAS") {
+                if let storage {
+                    ProgressView(
+                        value: Double(storage.total - storage.free), total: Double(storage.total)
+                    )
+                    LabeledContent("Всего", value: fileSize(storage.total))
+                    LabeledContent("Использовано", value: fileSize(storage.total - storage.free))
+                    LabeledContent("Доступно", value: fileSize(storage.available))
+                } else {
+                    Text(storageError ?? "Информация о хранилище недоступна")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
             Section("Резервная копия медиатеки") {
                 Toggle("Автоматическое копирование", isOn: Binding(
                     get: { backup.isEnabled },
@@ -145,6 +161,9 @@ struct SettingsView: View {
             }
             Section("О приложении") {
                 LabeledContent("Приложение", value: "HomeDrop")
+                LabeledContent(
+                    "Версия", value: appVersion
+                )
             }
         }
         .onAppear {
@@ -160,6 +179,7 @@ struct SettingsView: View {
                 )
             } catch { passwordMessage = error.localizedDescription }
         }
+        .task(id: connection.isConnected) { await loadStorage() }
     }
 
     private func updatePasswordState() {
@@ -169,5 +189,19 @@ struct SettingsView: View {
                 address: connection.address, device: connection.deviceName
             ) != nil
         } catch { passwordMessage = error.localizedDescription }
+    }
+
+    private func loadStorage() async {
+        guard connection.isConnected else { storage = nil; storageError = nil; return }
+        do { storage = try await connection.storageInfo(); storageError = nil }
+        catch { storage = nil; storageError = error.localizedDescription }
+    }
+
+    private func fileSize(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+
+    private var appVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "Неизвестно"
     }
 }
