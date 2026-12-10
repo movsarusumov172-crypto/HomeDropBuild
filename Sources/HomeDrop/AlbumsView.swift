@@ -3,12 +3,14 @@ import SwiftUI
 
 struct AlbumsView: View {
     let space: StorageSpace
+    @State private var phonePosition: String?
+    @State private var cloudPosition: String?
 
     var body: some View {
         if space == .phone {
-            PhoneAlbumsView()
+            PhoneAlbumsView(position: $phonePosition)
         } else {
-            CloudAlbumsView()
+            CloudAlbumsView(position: $cloudPosition)
         }
     }
 }
@@ -20,6 +22,7 @@ struct PhoneAlbum: Identifiable {
 }
 
 struct PhoneAlbumsView: View {
+    @Binding var position: String?
     @State private var albums: [PhoneAlbum] = []
     @State private var authorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
     @State private var creating = false
@@ -71,8 +74,10 @@ struct PhoneAlbumsView: View {
                             }
                         }
                     }
+                    .scrollTargetLayout()
                     .padding()
                 }
+                .scrollPosition(id: $position)
             } else {
                 ContentUnavailableView("Нет доступа к фотографиям", systemImage: "photo")
             }

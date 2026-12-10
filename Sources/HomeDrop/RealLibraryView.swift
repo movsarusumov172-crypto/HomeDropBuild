@@ -4,17 +4,20 @@ import SwiftUI
 
 struct LibraryView: View {
     let space: StorageSpace
+    @State private var phonePosition: String?
+    @State private var cloudPosition: String?
 
     var body: some View {
         if space == .phone {
-            PhoneLibraryView()
+            PhoneLibraryView(position: $phonePosition)
         } else {
-            CloudLibraryView()
+            CloudLibraryView(position: $cloudPosition)
         }
     }
 }
 
 struct PhoneLibraryView: View {
+    @Binding var position: String?
     @Environment(MediaBackup.self) private var backup
     @State private var assets: [PHAsset] = []
     @State private var authorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
@@ -52,7 +55,9 @@ struct PhoneLibraryView: View {
                             }
                         }
                     }
+                    .scrollTargetLayout()
                 }
+                .scrollPosition(id: $position)
                 .overlay {
                     if assets.isEmpty {
                         ContentUnavailableView("Медиатека пуста", systemImage: "photo")
@@ -155,7 +160,8 @@ struct PhoneThumbnail: View {
                         .clipped()
                 }
                 if asset.mediaType == .video {
-                    Image(systemName: "video.fill")
+                    Label(formatMediaDuration(asset.duration), systemImage: "video.fill")
+                        .font(.caption2.weight(.semibold))
                         .padding(6)
                         .foregroundStyle(.white)
                         .shadow(radius: 3)
@@ -284,6 +290,7 @@ struct PhoneOriginalView: View {
 }
 
 struct CloudLibraryView: View {
+    @Binding var position: String?
     @Environment(CloudConnection.self) private var connection
     @State private var files: [CloudMedia] = []
     @State private var error: String?
@@ -332,7 +339,9 @@ struct CloudLibraryView: View {
                             }
                         }
                     }
+                    .scrollTargetLayout()
                 }
+                .scrollPosition(id: $position)
                 .refreshable { await load() }
             }
         }
@@ -421,10 +430,7 @@ struct CloudThumbnail: View {
         SquareMediaFrame { size in
             Group {
                 if media.isVideo {
-                    ZStack {
-                        Rectangle().fill(.quaternary)
-                        Image(systemName: "play.rectangle.fill").font(.largeTitle)
-                    }
+                    CloudVideoThumbnail(url: connection.mediaURL(for: media.file), size: size)
                 } else {
                     AsyncImage(url: connection.mediaURL(for: media.file)) { image in
                         image.resizable().scaledToFill()
@@ -438,6 +444,65 @@ struct CloudThumbnail: View {
         }
         .accessibilityLabel(media.file.name)
     }
+}
+
+struct CloudVideoThumbnail: View {
+    let url: URL?
+    let size: CGSize
+    @State private var image: UIImage?
+    @State private var duration: String?
+
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            Rectangle().fill(.quaternary)
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: size.width, height: size.height)
+                    .clipped()
+            }
+            Label(duration ?? "Видео", systemImage: "video.fill")
+                .font(.caption2.weight(.semibold))
+                .padding(6)
+                .foregroundStyle(.white)
+                .shadow(radius: 3)
+        }
+        .task(id: url) {
+            guard let url else { return }
+            do {
+                let asset = AVURLAsset(url: url)
+                let durationValue = try await asset.load(.duration)
+                if durationValue.seconds.isFinite && durationValue.seconds >= 0 {
+                    duration = formatMediaDuration(durationValue.seconds)
+                }
+                let generator = AVAssetImageGenerator(asset: asset)
+                generator.appliesPreferredTrackTransform = true
+                generator.maximumSize = CGSize(width: 400, height: 400)
+                let result = try await withTaskCancellationHandler {
+                    try await generator.image(at: .zero)
+                } onCancel: {
+                    generator.cancelAllCGImageGeneration()
+                }
+                guard !Task.isCancelled else { return }
+                image = UIImage(cgImage: result.image)
+            } catch {
+                if !Task.isCancelled {
+                    NSLog("Не удалось загрузить миниатюру видео: %@", error.localizedDescription)
+                }
+            }
+        }
+    }
+}
+
+private func formatMediaDuration(_ duration: TimeInterval) -> String {
+    guard duration.isFinite, duration >= 0, duration < Double(Int.max) else { return "—" }
+    let seconds = Int(duration)
+    let hours = seconds / 3600
+    let minutes = (seconds % 3600) / 60
+    let remainder = seconds % 60
+    if hours > 0 { return String(format: "%d:%02d:%02d", hours, minutes, remainder) }
+    return String(format: "%d:%02d", minutes, remainder)
 }
 
 struct CloudPhotoView: View {

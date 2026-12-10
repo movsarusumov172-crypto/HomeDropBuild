@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct CloudAlbumsView: View {
+    @Binding var position: String?
     @Environment(CloudConnection.self) private var connection
     @State private var albums: [CloudAlbum] = []
     @State private var media: [CloudMedia] = []
@@ -49,9 +50,11 @@ struct CloudAlbumsView: View {
                         }
                     }
                 }
+                .scrollTargetLayout()
                 .padding()
             }
         }
+        .scrollPosition(id: $position)
         .toolbar {
             Button("Создать альбом", systemImage: "plus") { name = ""; showingCreate = true }
                 .disabled(!connection.isConnected)

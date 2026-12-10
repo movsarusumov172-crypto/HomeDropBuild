@@ -55,4 +55,4 @@ jobs:
             -scheme HomeDrop \
             -destination 'platform=iOS Simulator,name=iPhone 17' \
             -derivedDataPath build/TestDerivedData \
-            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGN_IDENTITY=-
