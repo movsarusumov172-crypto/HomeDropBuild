@@ -8,6 +8,7 @@ struct TransferRecord: Codable, Identifiable {
     let startedAt: Date
     var status: String
     var error: String?
+    var progress: Double?
 }
 
 @MainActor
@@ -16,6 +17,9 @@ final class TransferHistory {
     private let defaults: UserDefaults
     private let key = "transferHistory"
     private let maximumEntries = 200
+    @ObservationIgnored private var tasks: [UUID: URLSessionTask] = [:]
+    @ObservationIgnored private var observations: [UUID: NSKeyValueObservation] = [:]
+    @ObservationIgnored private var cancelledByUser = Set<UUID>()
     private(set) var records: [TransferRecord] = []
     private(set) var storageError: String?
 
@@ -28,7 +32,8 @@ final class TransferHistory {
         }
         do {
             records = try JSONDecoder().decode([TransferRecord].self, from: data)
-            for index in records.indices where records[index].status == "active" {
+            for index in records.indices
+                where ["active", "paused"].contains(records[index].status) {
                 records[index].status = "interrupted"
             }
             persist()
@@ -46,10 +51,62 @@ final class TransferHistory {
     }
 
     func finish(_ id: UUID, error: Error? = nil) {
+        observations[id]?.invalidate()
+        observations.removeValue(forKey: id)
+        tasks.removeValue(forKey: id)
         guard let index = records.firstIndex(where: { $0.id == id }) else { return }
-        records[index].status = error == nil ? "completed" : "failed"
-        records[index].error = error?.localizedDescription
+        if cancelledByUser.remove(id) != nil {
+            records[index].status = "cancelled"
+            records[index].error = nil
+        } else {
+            records[index].status = error == nil ? "completed" : "failed"
+            records[index].error = error?.localizedDescription
+        }
         persist()
+    }
+
+    func bind(_ task: URLSessionTask, to id: UUID) {
+        tasks[id] = task
+        if let index = records.firstIndex(where: { $0.id == id }) {
+            records[index].progress = nil
+        }
+        observations[id] = task.progress.observe(\.fractionCompleted, options: [.new]) {
+            [weak self] progress, _ in
+            let completed = progress.completedUnitCount
+            let total = progress.totalUnitCount
+            Task { @MainActor [weak self] in
+                self?.updateProgress(id, completed: completed, total: total)
+            }
+        }
+    }
+
+    func canControl(_ id: UUID) -> Bool { tasks[id] != nil }
+
+    func pause(_ id: UUID) {
+        guard let task = tasks[id], task.state == .running,
+              let index = records.firstIndex(where: { $0.id == id }) else { return }
+        task.suspend()
+        records[index].status = "paused"
+        persist()
+    }
+
+    func resume(_ id: UUID) {
+        guard let task = tasks[id], task.state == .suspended,
+              let index = records.firstIndex(where: { $0.id == id }) else { return }
+        task.resume()
+        records[index].status = "active"
+        persist()
+    }
+
+    func cancel(_ id: UUID, byUser: Bool) {
+        guard let task = tasks[id] else { return }
+        if byUser { cancelledByUser.insert(id) }
+        task.cancel()
+    }
+
+    private func updateProgress(_ id: UUID, completed: Int64, total: Int64) {
+        guard total > 0, let index = records.firstIndex(where: { $0.id == id }) else { return }
+        records[index].progress = min(max(Double(completed) / Double(total), 0), 1)
     }
 
     private func persist() {

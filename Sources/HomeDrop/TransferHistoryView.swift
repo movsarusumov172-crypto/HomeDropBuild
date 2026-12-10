@@ -5,6 +5,9 @@ struct TransferHistoryView: View {
 
     var body: some View {
         List {
+            Text("При долгой паузе сервер может прервать загрузку; её потребуется отправить снова.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
             if let error = connection.transfers.storageError {
                 Text(error).foregroundStyle(.red)
             }
@@ -20,6 +23,24 @@ struct TransferHistoryView: View {
                     }
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    if let progress = transfer.progress,
+                       transfer.status == "active" || transfer.status == "paused" {
+                        ProgressView(value: progress)
+                    }
+                    if connection.transfers.canControl(transfer.id) {
+                        HStack {
+                            if transfer.status == "paused" {
+                                Button("Продолжить") { connection.transfers.resume(transfer.id) }
+                            } else {
+                                Button("Пауза") { connection.transfers.pause(transfer.id) }
+                            }
+                            Button("Отменить", role: .destructive) {
+                                connection.transfers.cancel(transfer.id, byUser: true)
+                            }
+                        }
+                        .buttonStyle(.borderless)
+                        .font(.caption)
+                    }
                     if let error = transfer.error {
                         Text(error).font(.caption).foregroundStyle(.red)
                     }
@@ -35,6 +56,8 @@ struct TransferHistoryView: View {
         case "completed": "Завершено"
         case "failed": "Ошибка"
         case "interrupted": "Прервано"
+        case "paused": "Пауза"
+        case "cancelled": "Отменено"
         default: "Неизвестно"
         }
     }

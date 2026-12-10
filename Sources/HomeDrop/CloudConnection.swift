@@ -517,7 +517,7 @@ final class CloudConnection {
         do {
             let saved = try await performUpload(
                 at: url, baseURL: baseURL, encodedName: encodedName,
-                contentType: contentType, modifiedAt: modifiedAt
+                contentType: contentType, modifiedAt: modifiedAt, transfer: transfer
             )
             transfers.finish(transfer)
             return saved
@@ -528,7 +528,8 @@ final class CloudConnection {
     }
 
     private func performUpload(
-        at url: URL, baseURL: URL, encodedName: String, contentType: String, modifiedAt: Date?
+        at url: URL, baseURL: URL, encodedName: String, contentType: String,
+        modifiedAt: Date?, transfer: UUID
     ) async throws -> UploadedFile {
         var upload = URLRequest(url: baseURL.appendingPathComponent("api/upload"))
         upload.httpMethod = "POST"
@@ -538,7 +539,7 @@ final class CloudConnection {
             upload.setValue(String(Int64(date.timeIntervalSince1970 * 1000)),
                             forHTTPHeaderField: "X-File-Modified")
         }
-        let (data, response) = try await uploadSession.upload(for: upload, fromFile: url)
+        let (data, response) = try await uploadTracked(upload, file: url, transfer: transfer)
         try validate(response, data: data)
         let saved = try JSONDecoder().decode(SavedUpload.self, from: data)
         guard ["photo", "video", "file"].contains(saved.kind), !saved.name.isEmpty else {
@@ -549,6 +550,29 @@ final class CloudConnection {
             throw ConnectionError.server("Не удалось определить размер отправленного файла")
         }
         return UploadedFile(kind: saved.kind, name: saved.name, size: Int64(size))
+    }
+
+    private func uploadTracked(
+        _ request: URLRequest, file: URL, transfer: UUID
+    ) async throws -> (Data, URLResponse) {
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let task = uploadSession.uploadTask(with: request, fromFile: file) {
+                    data, response, error in
+                    if let error { continuation.resume(throwing: error); return }
+                    guard let data, let response else {
+                        continuation.resume(throwing: ConnectionError.server("Нет ответа сервера"))
+                        return
+                    }
+                    continuation.resume(returning: (data, response))
+                }
+                transfers.bind(task, to: transfer)
+                if Task.isCancelled { task.cancel() }
+                else { task.resume() }
+            }
+        } onCancel: {
+            Task { @MainActor in self.transfers.cancel(transfer, byUser: false) }
+        }
     }
 
     private func alreadyUploaded(
