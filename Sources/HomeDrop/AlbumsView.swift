@@ -85,8 +85,7 @@ struct PhoneAlbumsView: View {
             }
         }
         .searchable(text: $search, prompt: "Поиск альбомов")
-        .searchFocused($searchFocused)
-        .onSubmit(of: .search) { searchFocused = false }
+        .modifier(SearchKeyboardDismissal(focus: $searchFocused))
         .toolbar {
             Button("Создать альбом", systemImage: "plus") { name = ""; creating = true }
                 .disabled(authorization != .authorized && authorization != .limited)

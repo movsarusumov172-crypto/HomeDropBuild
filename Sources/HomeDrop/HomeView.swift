@@ -1,4 +1,24 @@
 import SwiftUI
+import UIKit
+
+struct SearchKeyboardDismissal: ViewModifier {
+    let focus: FocusState<Bool>.Binding
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 18, *) {
+            content
+                .searchFocused(focus)
+                .onSubmit(of: .search) { focus.wrappedValue = false }
+        } else {
+            content.onSubmit(of: .search) {
+                UIApplication.shared.sendAction(
+                    #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil
+                )
+            }
+        }
+    }
+}
 
 enum StorageSpace: String, CaseIterable, Identifiable {
     case nas = "NAS"

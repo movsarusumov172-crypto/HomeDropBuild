@@ -67,8 +67,7 @@ struct CloudAlbumsView: View {
             }
         }
         .searchable(text: $search, prompt: "Поиск альбомов")
-        .searchFocused($searchFocused)
-        .onSubmit(of: .search) { searchFocused = false }
+        .modifier(SearchKeyboardDismissal(focus: $searchFocused))
         .scrollPosition(id: $position)
         .toolbar {
             Button("Создать альбом", systemImage: "plus") { name = ""; showingCreate = true }

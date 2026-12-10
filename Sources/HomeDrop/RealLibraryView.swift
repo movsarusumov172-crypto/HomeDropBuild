@@ -67,8 +67,7 @@ struct PhoneLibraryView: View {
             }
         }
         .searchable(text: $search, prompt: "Имя файла")
-        .searchFocused($searchFocused)
-        .onSubmit(of: .search) { searchFocused = false }
+        .modifier(SearchKeyboardDismissal(focus: $searchFocused))
         .toolbar {
             GridScaleMenu(columns: $columnCount)
             GalleryGroupingMenu(grouping: $groupingName)
@@ -493,8 +492,7 @@ struct CloudLibraryView: View {
             }
         }
         .searchable(text: $search, prompt: "Поиск фото и видео")
-        .searchFocused($searchFocused)
-        .onSubmit(of: .search) { searchFocused = false }
+        .modifier(SearchKeyboardDismissal(focus: $searchFocused))
         .toolbar {
             GridScaleMenu(columns: $columnCount)
             GalleryGroupingMenu(grouping: $groupingName)

@@ -220,8 +220,7 @@ struct CloudFilesList: View {
             ForEach(children) { file in CloudFileRow(file: file) }
         }
         .searchable(text: $search, prompt: "Поиск в папке")
-        .searchFocused($searchFocused)
-        .onSubmit(of: .search) { searchFocused = false }
+        .modifier(SearchKeyboardDismissal(focus: $searchFocused))
         .task(id: connection.mediaRevision) { await reload() }
         .toolbar { Button("Создать папку", systemImage: "folder.badge.plus") { creating = true } }
         .alert("Новая папка", isPresented: $creating) {
