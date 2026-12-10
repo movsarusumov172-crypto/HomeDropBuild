@@ -5,6 +5,8 @@ struct SettingsView: View {
     @Environment(CloudConnection.self) private var connection
     @State private var address = ""
     @State private var deviceName = ""
+    @State private var password = ""
+    @State private var claimExisting = false
 
     var body: some View {
         Form {
@@ -20,11 +22,26 @@ struct SettingsView: View {
                     Task { await connection.connect() }
                 }
                 TextField("Имя нового устройства", text: $deviceName)
+                Toggle("Использовать существующую папку", isOn: $claimExisting)
+                SecureField("Пароль папки, если установлен", text: $password)
                 Button("Зарегистрировать устройство") {
                     connection.address = address
-                    Task { await connection.register(name: deviceName) }
+                    Task {
+                        await connection.register(
+                            name: deviceName, claimExisting: claimExisting, password: password
+                        )
+                        password = ""
+                    }
                 }
                 .disabled(deviceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("Разблокировать папку") {
+                    connection.address = address
+                    Task {
+                        await connection.unlock(password: password)
+                        password = ""
+                    }
+                }
+                .disabled(password.isEmpty)
                 if let error = connection.errorMessage {
                     Text(error).foregroundStyle(.red)
                 }

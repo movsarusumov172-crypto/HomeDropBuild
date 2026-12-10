@@ -1,3 +1,4 @@
+import AVKit
 import Photos
 import SwiftUI
 
@@ -99,11 +100,21 @@ struct PhoneThumbnail: View {
 
 struct PhonePhotoView: View {
     let asset: PHAsset
+    @State private var player: AVPlayer?
 
     var body: some View {
         VStack {
             Spacer()
-            PhoneThumbnail(asset: asset, size: 1600)
+            if asset.mediaType == .video {
+                if let player {
+                    VideoPlayer(player: player)
+                        .aspectRatio(1, contentMode: .fit)
+                } else {
+                    ProgressView("Загрузка видео")
+                }
+            } else {
+                PhoneThumbnail(asset: asset, size: 1600)
+            }
             Spacer()
             if let date = asset.creationDate {
                 Text(date, format: .dateTime.day().month().year())
@@ -112,6 +123,15 @@ struct PhonePhotoView: View {
         }
         .navigationTitle("На телефоне")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            guard asset.mediaType == .video else { return }
+            let options = PHVideoRequestOptions()
+            options.isNetworkAccessAllowed = true
+            PHImageManager.default().requestPlayerItem(forVideo: asset, options: options) { item, _ in
+                if let item { player = AVPlayer(playerItem: item) }
+            }
+        }
+        .onDisappear { player?.pause() }
     }
 }
 

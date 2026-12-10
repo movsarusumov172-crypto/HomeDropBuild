@@ -70,10 +70,21 @@ final class CloudConnection {
         }
     }
 
-    func register(name: String) async {
+    func register(name: String, claimExisting: Bool, password: String) async {
         do {
-            let body = try JSONEncoder().encode(["name": name])
+            let registration = Registration(name: name, claimExisting: claimExisting, password: password)
+            let body = try JSONEncoder().encode(registration)
             let _: RegisteredDevice = try await request(path: "/api/devices", body: body)
+            await connect()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func unlock(password: String) async {
+        do {
+            let body = try JSONEncoder().encode(["password": password])
+            let _: UnlockResponse = try await request(path: "/api/unlock", body: body)
             await connect()
         } catch {
             errorMessage = error.localizedDescription
@@ -121,4 +132,14 @@ private struct CurrentDevice: Decodable {
 
 private struct RegisteredDevice: Decodable {
     let name: String
+}
+
+private struct Registration: Encodable {
+    let name: String
+    let claimExisting: Bool
+    let password: String
+}
+
+private struct UnlockResponse: Decodable {
+    let isUnlocked: Bool
 }
