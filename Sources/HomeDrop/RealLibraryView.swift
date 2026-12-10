@@ -200,10 +200,12 @@ struct SquareMediaFrame<Content: View>: View {
 
 struct PhonePhotoView: View {
     let asset: PHAsset
+    @Environment(\.dismiss) private var dismiss
     @Environment(MediaBackup.self) private var backup
     @State private var player: AVPlayer?
     @State private var transferMessage: String?
     @State private var transferring = false
+    @State private var confirmingDelete = false
 
     var body: some View {
         VStack {
@@ -241,6 +243,24 @@ struct PhonePhotoView: View {
         }
         .navigationTitle("На телефоне")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            Button("Удалить с телефона", systemImage: "trash", role: .destructive) {
+                confirmingDelete = true
+            }
+        }
+        .alert("Удалить материал с телефона?", isPresented: $confirmingDelete) {
+            Button("Удалить", role: .destructive) {
+                Task {
+                    do {
+                        try await PHPhotoLibrary.shared().performChanges {
+                            PHAssetChangeRequest.deleteAssets([asset] as NSArray)
+                        }
+                        dismiss()
+                    } catch { transferMessage = error.localizedDescription }
+                }
+            }
+            Button("Отмена", role: .cancel) {}
+        } message: { Text("Копия на NAS не удалится.") }
         .onAppear {
             guard asset.mediaType == .video else { return }
             let options = PHVideoRequestOptions()
@@ -381,7 +401,13 @@ struct CloudLibraryView: View {
                 .background(.regularMaterial)
             }
         }
-        .task(id: "\(connection.isConnected):\(connection.linkedRevision)") { await load() }
+        .task(id: libraryRevision) {
+            await load()
+        }
+    }
+
+    private var libraryRevision: String {
+        "\(connection.isConnected):\(connection.linkedRevision):\(connection.mediaRevision)"
     }
 
     private var filteredFiles: [CloudMedia] {
@@ -529,11 +555,13 @@ private func formatMediaDuration(_ duration: TimeInterval) -> String {
 
 struct CloudPhotoView: View {
     let media: CloudMedia
+    @Environment(\.dismiss) private var dismiss
     @Environment(CloudConnection.self) private var connection
     @State private var player: AVPlayer?
     @State private var saving = false
     @State private var message: String?
     @State private var savingOffline = false
+    @State private var confirmingDelete = false
 
     var body: some View {
         VStack {
@@ -580,6 +608,27 @@ struct CloudPhotoView: View {
         }
         .navigationTitle("NAS")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if media.file.url.hasPrefix("/media/") {
+                Button("Удалить с NAS", systemImage: "trash", role: .destructive) {
+                    confirmingDelete = true
+                }
+            }
+        }
+        .alert("Переместить в недавно удалённые?", isPresented: $confirmingDelete) {
+            Button("Переместить", role: .destructive) {
+                Task {
+                    do {
+                        let kind = media.isVideo ? "video" : "photo"
+                        try await connection.moveToTrash(media.file, kind: kind)
+                        dismiss()
+                    } catch { message = error.localizedDescription }
+                }
+            }
+            Button("Отмена", role: .cancel) {}
+        } message: {
+            Text("Копия на телефоне не удалится. Автобэкап может загрузить её снова.")
+        }
         .onAppear {
             if media.isVideo, let url = connection.mediaURL(for: media.file) {
                 player = AVPlayer(url: url)

@@ -26,6 +26,13 @@ private final class FakeServer: URLProtocol {
         case "/api/linked-files":
             responseBody = #"{"files":[{"name":"photo.jpg","size":3,"modifiedAtMs":1,"#
                 + #""url":"/linked/family/media/photo/photo.jpg"}]}"#
+        case "/api/trash":
+            if request.httpMethod == "GET" {
+                responseBody = #"{"files":[{"id":"entry","kind":"photo","name":"a.jpg","#
+                    + #""deletedAt":"2026-01-01T00:00:00Z","size":3}]}"#
+            } else {
+                responseBody = #"{"ok":true}"#
+            }
         default:
             responseBody = "{}"
         }
@@ -99,5 +106,22 @@ final class CloudConnectionAPITests: XCTestCase {
             URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems
         }
         XCTAssertEqual(query?.first { $0.name == "folder" }?.value, "Семья")
+    }
+
+    func testTrashAndRestoreUseAPI() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FakeServer.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        FakeServer.requests = []
+        let connection = CloudConnection(session: session, uploadSession: session)
+        connection.address = "http://example.test:8090"
+        let file = CloudFile(name: "a.jpg", size: 3, modifiedAtMs: 1, url: "/media/photo/a.jpg")
+        try await connection.moveToTrash(file, kind: "photo")
+        let trash = try await connection.trash()
+        XCTAssertEqual(trash.first?.name, "a.jpg")
+        if let item = trash.first { try await connection.restoreTrash(item) }
+        XCTAssertEqual(connection.mediaRevision, 2)
+        XCTAssertEqual(FakeServer.requests.map(\.httpMethod), ["POST", "GET", "POST"])
     }
 }

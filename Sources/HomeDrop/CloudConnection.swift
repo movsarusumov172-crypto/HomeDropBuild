@@ -23,6 +23,25 @@ struct CloudAlbum: Decodable, Identifiable {
     let items: [CloudAlbumItem]
 }
 
+struct TrashedFile: Decodable, Identifiable {
+    let id: String
+    let kind: String
+    let name: String
+    let deletedAt: String
+    let size: Int64
+}
+
+private struct TrashResponse: Decodable {
+    let files: [TrashedFile]
+}
+
+private struct TrashOperation: Encodable {
+    let action: String
+    var kind: String?
+    var name: String?
+    var id: String?
+}
+
 struct LinkedFolder: Decodable, Identifiable {
     let name: String
     let isUnlocked: Bool
@@ -120,6 +139,7 @@ final class CloudConnection {
     var isConnected = false
     var needsUnlock = false
     var linkedRevision = 0
+    var mediaRevision = 0
 
     static func validatedServerURL(_ address: String) -> URL? {
         guard var components = URLComponents(string: address),
@@ -197,6 +217,29 @@ final class CloudConnection {
     func albums() async throws -> [CloudAlbum] {
         let response: CloudAlbums = try await request(path: "/api/albums")
         return response.albums
+    }
+
+    func trash() async throws -> [TrashedFile] {
+        let response: TrashResponse = try await request(path: "/api/trash")
+        return response.files
+    }
+
+    func moveToTrash(_ file: CloudFile, kind: String) async throws {
+        guard file.url.hasPrefix("/media/") else {
+            throw ConnectionError.server("Удаление из другой папки недоступно")
+        }
+        try await changeTrash(TrashOperation(action: "move", kind: kind, name: file.name))
+    }
+
+    func restoreTrash(_ file: TrashedFile) async throws {
+        try await changeTrash(TrashOperation(action: "restore", id: file.id))
+    }
+
+    private func changeTrash(_ operation: TrashOperation) async throws {
+        let body = try JSONEncoder().encode(operation)
+        let response: OperationResult = try await request(path: "/api/trash", body: body)
+        guard response.ok else { throw ConnectionError.server("Операция с файлом не выполнена") }
+        mediaRevision += 1
     }
 
     func linkedFolders() async throws -> [LinkedFolder] {

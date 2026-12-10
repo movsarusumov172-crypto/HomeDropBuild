@@ -14,6 +14,13 @@ struct CloudAlbumsView: View {
 
     var body: some View {
         ScrollView {
+            NavigationLink {
+                TrashView()
+            } label: {
+                Label("Недавно удалённые", systemImage: "trash")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
+            }
             if let error {
                 ContentUnavailableView {
                     Label("Не удалось загрузить альбомы", systemImage: "square.stack")

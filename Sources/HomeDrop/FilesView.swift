@@ -49,7 +49,7 @@ struct FilesView: View {
                     .refreshable { await load() }
             }
         }
-        .task(id: connection.isConnected) { await load() }
+        .task(id: "\(connection.isConnected):\(connection.mediaRevision)") { await load() }
         .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.item]) { result in
             switch result {
             case .success(let url):
@@ -213,6 +213,7 @@ struct CloudFileRow: View {
     @State private var savedURL: URL?
     @State private var error: String?
     @State private var loading = false
+    @State private var confirmingDelete = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -232,6 +233,20 @@ struct CloudFileRow: View {
             if let error { Text(error).font(.caption).foregroundStyle(.red) }
         }
         .quickLookPreview($preview)
+        .contextMenu {
+            Button("Переместить в недавно удалённые", role: .destructive) {
+                confirmingDelete = true
+            }
+        }
+        .alert("Переместить файл в недавно удалённые?", isPresented: $confirmingDelete) {
+            Button("Переместить", role: .destructive) {
+                Task {
+                    do { try await connection.moveToTrash(file, kind: "file") }
+                    catch { self.error = error.localizedDescription }
+                }
+            }
+            Button("Отмена", role: .cancel) {}
+        } message: { Text("Файл можно будет восстановить на NAS.") }
         .task {
             do {
                 let url = try connection.offlineURL(for: file)
