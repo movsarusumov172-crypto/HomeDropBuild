@@ -289,7 +289,7 @@ struct PhonePhotoView: View {
         let wanted = !favorite
         do {
             try await PHPhotoLibrary.shared().performChanges {
-                PHAssetChangeRequest(for: asset)?.isFavorite = wanted
+                PHAssetChangeRequest(for: asset).isFavorite = wanted
             }
             let result = PHAsset.fetchAssets(
                 withLocalIdentifiers: [asset.localIdentifier], options: nil

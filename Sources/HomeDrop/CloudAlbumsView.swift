@@ -7,6 +7,7 @@ struct CloudAlbumsView: View {
     @State private var media: [CloudMedia] = []
     @State private var availableItems = Set<CloudAlbumItem>()
     @State private var error: String?
+    @State private var search = ""
     @State private var showingCreate = false
     @State private var name = ""
     @State private var renaming: CloudAlbum?
@@ -26,11 +27,11 @@ struct CloudAlbumsView: View {
                 ContentUnavailableView {
                     Label("Не удалось загрузить альбомы", systemImage: "square.stack")
                 } description: { Text(error) }
-            } else if albums.isEmpty {
+            } else if filteredAlbums.isEmpty {
                 ContentUnavailableView("Нет альбомов", systemImage: "square.stack")
             } else {
                 LazyVGrid(columns: columns, spacing: 20) {
-                    ForEach(albums) { album in
+                    ForEach(filteredAlbums) { album in
                         NavigationLink {
                             CloudAlbumDetailView(album: album)
                         } label: {
@@ -64,6 +65,7 @@ struct CloudAlbumsView: View {
                 .padding()
             }
         }
+        .searchable(text: $search, prompt: "Поиск альбомов")
         .scrollPosition(id: $position)
         .toolbar {
             Button("Создать альбом", systemImage: "plus") { name = ""; showingCreate = true }
@@ -116,6 +118,10 @@ struct CloudAlbumsView: View {
             error = nil
         }
         catch { self.error = error.localizedDescription }
+    }
+
+    private var filteredAlbums: [CloudAlbum] {
+        albums.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }
     }
 
     private func cover(for album: CloudAlbum) -> CloudMedia? {

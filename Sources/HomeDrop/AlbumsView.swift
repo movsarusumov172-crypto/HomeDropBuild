@@ -30,6 +30,7 @@ struct PhoneAlbumsView: View {
     @State private var deleting: PhoneAlbum?
     @State private var name = ""
     @State private var error: String?
+    @State private var search = ""
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 14), count: 2)
 
     var body: some View {
@@ -37,7 +38,7 @@ struct PhoneAlbumsView: View {
             if authorization == .authorized || authorization == .limited {
                 ScrollView {
                     LazyVGrid(columns: columns, spacing: 20) {
-                        ForEach(albums) { album in
+                        ForEach(filteredAlbums) { album in
                             NavigationLink {
                                 PhoneAlbumDetailView(album: album)
                             } label: {
@@ -82,6 +83,7 @@ struct PhoneAlbumsView: View {
                 ContentUnavailableView("Нет доступа к фотографиям", systemImage: "photo")
             }
         }
+        .searchable(text: $search, prompt: "Поиск альбомов")
         .toolbar {
             Button("Создать альбом", systemImage: "plus") { name = ""; creating = true }
                 .disabled(authorization != .authorized && authorization != .limited)
@@ -140,6 +142,13 @@ struct PhoneAlbumsView: View {
             result.append(makeAlbum(collection))
         }
         albums = result
+    }
+
+    private var filteredAlbums: [PhoneAlbum] {
+        albums.filter {
+            let title = $0.collection.localizedTitle ?? ""
+            return search.isEmpty || title.localizedCaseInsensitiveContains(search)
+        }
     }
 
     private func makeAlbum(_ collection: PHAssetCollection) -> PhoneAlbum {
