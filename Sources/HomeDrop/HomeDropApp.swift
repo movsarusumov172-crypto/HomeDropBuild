@@ -7,6 +7,7 @@ struct HomeDropApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @State private var connection: CloudConnection
     @State private var backup: MediaBackup
+    @State private var appLock = AppLock()
 
     init() {
         let connection = CloudConnection()
@@ -36,9 +37,15 @@ struct HomeDropApp: App {
 
     var body: some Scene {
         WindowGroup {
-            HomeView()
+            ZStack {
+                HomeView()
+                    .allowsHitTesting(!appLock.isLocked)
+                    .accessibilityHidden(appLock.isLocked)
+                if appLock.isLocked { LockScreen() }
+            }
                 .environment(connection)
                 .environment(backup)
+                .environment(appLock)
                 .tint(.purple)
                 .preferredColorScheme(colorScheme)
                 .task {
@@ -47,6 +54,7 @@ struct HomeDropApp: App {
                     await backup.runIfDue()
                 }
                 .onChange(of: scenePhase) { _, phase in
+                    if phase == .background { appLock.lock() }
                     guard phase == .active else { return }
                     Task { await backup.runIfDue() }
                 }

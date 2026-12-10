@@ -4,6 +4,7 @@ struct SettingsView: View {
     @AppStorage("appearance") private var appearance = "system"
     @Environment(CloudConnection.self) private var connection
     @Environment(MediaBackup.self) private var backup
+    @Environment(AppLock.self) private var appLock
     @State private var address = ""
     @State private var deviceName = ""
     @State private var password = ""
@@ -127,6 +128,20 @@ struct SettingsView: View {
             }
             Section("Передачи") {
                 NavigationLink("История передач") { TransferHistoryView() }
+            }
+            Section("Безопасность") {
+                Toggle("Блокировка приложения", isOn: Binding(
+                    get: { appLock.isEnabled },
+                    set: { enabled in
+                        if enabled { Task { await appLock.enable() } }
+                        else { appLock.disable() }
+                    }
+                ))
+                .disabled(appLock.isAuthenticating)
+                Text("Face ID, Touch ID или код устройства.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                if let error = appLock.error { Text(error).font(.footnote).foregroundStyle(.red) }
             }
             Section("О приложении") {
                 LabeledContent("Приложение", value: "HomeDrop")
