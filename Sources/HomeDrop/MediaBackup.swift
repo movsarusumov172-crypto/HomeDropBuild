@@ -2,6 +2,7 @@ import BackgroundTasks
 import Foundation
 import Observation
 import Photos
+import UIKit
 
 struct BackupRecord: Codable {
     let version: String
@@ -15,17 +16,23 @@ final class MediaBackup {
     private static let minimumInterval: TimeInterval = 24 * 60 * 60
     private let connection: CloudConnection
     private let defaults: UserDefaults
+    private let manualRequestKey = "manualBackupPending"
+    private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+    private var backgroundTimeExpired = false
 
     var isRunning = false
     var status = "Резервное копирование ещё не запускалось"
     var completedCount = 0
     var totalCount = 0
     var uploadedCount = 0
+    var hasPendingManualBackup: Bool { defaults.bool(forKey: manualRequestKey) }
     var isEnabled: Bool {
         didSet {
             defaults.set(isEnabled, forKey: "backupEnabled")
             if isEnabled { schedule() }
-            else { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.taskIdentifier) }
+            else if !hasPendingManualBackup {
+                BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.taskIdentifier)
+            }
         }
     }
 
@@ -36,10 +43,11 @@ final class MediaBackup {
     }
 
     func schedule() {
-        guard isEnabled else { return }
+        guard isEnabled || hasPendingManualBackup else { return }
         let request = BGProcessingTaskRequest(identifier: Self.taskIdentifier)
         request.requiresNetworkConnectivity = true
-        request.earliestBeginDate = Date().addingTimeInterval(Self.minimumInterval)
+        request.earliestBeginDate = hasPendingManualBackup
+            ? Date() : Date().addingTimeInterval(Self.minimumInterval)
         do {
             try BGTaskScheduler.shared.submit(request)
         } catch {
@@ -48,16 +56,34 @@ final class MediaBackup {
     }
 
     func runIfDue() async {
-        guard isEnabled else { return }
+        guard isEnabled || hasPendingManualBackup else { return }
         let last = defaults.object(forKey: completionKey) as? Date ?? .distantPast
-        if Date().timeIntervalSince(last) >= Self.minimumInterval { await run() }
+        if hasPendingManualBackup || Date().timeIntervalSince(last) >= Self.minimumInterval {
+            await run()
+        }
+    }
+
+    func runNow() async {
+        guard !isRunning else { return }
+        defaults.set(true, forKey: manualRequestKey)
+        schedule()
+        await run()
     }
 
     @discardableResult
     func run() async -> Bool {
         guard !isRunning else { return false }
         isRunning = true
-        defer { isRunning = false }
+        backgroundTimeExpired = false
+        beginBackgroundTime()
+        defer {
+            endBackgroundTime()
+            isRunning = false
+            if hasPendingManualBackup { schedule() }
+            if backgroundTimeExpired && UIApplication.shared.applicationState == .active {
+                Task { await runIfDue() }
+            }
+        }
         do {
             let authorization = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
             guard authorization == .authorized else {
@@ -88,6 +114,7 @@ final class MediaBackup {
                 UploadedFile(kind: "file", name: $0.name, size: $0.size)
             })
             let options = PHFetchOptions()
+            options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]
             options.predicate = NSPredicate(
                 format: "mediaType == %d OR mediaType == %d",
                 PHAssetMediaType.image.rawValue, PHAssetMediaType.video.rawValue
@@ -98,6 +125,11 @@ final class MediaBackup {
             uploadedCount = 0
             for position in 0..<result.count {
                 try Task.checkCancellation()
+                if backgroundTimeExpired {
+                    throw ConnectionError.server(
+                        "iOS приостановила копирование; оно продолжится при следующем запуске."
+                    )
+                }
                 let asset = result.object(at: position)
                 let version = asset.modificationDate?.timeIntervalSince1970.description
                     ?? "original"
@@ -115,12 +147,32 @@ final class MediaBackup {
                     + "скопировано \(uploadedCount)"
             }
             defaults.set(Date(), forKey: completionKey)
+            defaults.set(false, forKey: manualRequestKey)
+            if !isEnabled {
+                BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.taskIdentifier)
+            }
             status = "Готово: проверено \(completedCount), скопировано \(uploadedCount)"
             return true
         } catch {
             status = "Резервное копирование остановлено: \(error.localizedDescription)"
             return false
         }
+    }
+
+    private func beginBackgroundTime() {
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "HomeDrop backup") {
+            [weak self] in
+            guard let self else { return }
+            self.backgroundTimeExpired = true
+            self.status = "iOS приостановила копирование; оно продолжится при следующем запуске."
+            self.endBackgroundTime()
+        }
+    }
+
+    private func endBackgroundTime() {
+        guard backgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundTask)
+        backgroundTask = .invalid
     }
 
     static func needsBackup(

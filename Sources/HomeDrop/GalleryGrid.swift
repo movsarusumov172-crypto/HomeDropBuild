@@ -79,11 +79,107 @@ enum GalleryGrid {
     }
 }
 
+enum GallerySelection {
+    static func applyingRange(
+        items: [String], start: String, end: String, original: Set<String>, selecting: Bool
+    ) -> Set<String> {
+        guard let first = items.firstIndex(of: start), let last = items.firstIndex(of: end) else {
+            return original
+        }
+        let range = Set(items[min(first, last)...max(first, last)])
+        return selecting ? original.union(range) : original.subtracting(range)
+    }
+}
+
+struct GalleryTileFrames: PreferenceKey {
+    static let defaultValue: [String: CGRect] = [:]
+
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
+    }
+}
+
+struct GalleryDragSelection: ViewModifier {
+    let enabled: Bool
+    let items: [String]
+    @Binding var selected: Set<String>
+    @State private var frames: [String: CGRect] = [:]
+    @State private var start: String?
+    @State private var original: Set<String> = []
+    @State private var adding = true
+    @State private var point: CGPoint?
+    @State private var ignoringDrag = false
+
+    init(enabled: Bool, items: [String], selected: Binding<Set<String>>) {
+        self.enabled = enabled
+        self.items = items
+        self._selected = selected
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .onPreferenceChange(GalleryTileFrames.self) { values in
+                frames = values
+                updateSelection()
+            }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 8, coordinateSpace: .global)
+                    .onChanged { value in
+                        guard enabled, !ignoringDrag else { return }
+                        if start == nil {
+                            guard abs(value.translation.width) > abs(value.translation.height),
+                                  let id = item(at: value.startLocation) else {
+                                ignoringDrag = true
+                                return
+                            }
+                            start = id
+                            original = selected
+                            adding = !selected.contains(id)
+                        }
+                        point = value.location
+                        updateSelection()
+                    }
+                    .onEnded { _ in
+                        start = nil
+                        point = nil
+                        ignoringDrag = false
+                    }
+            )
+    }
+
+    private func item(at point: CGPoint) -> String? {
+        frames.first { $0.value.contains(point) }?.key
+    }
+
+    private func updateSelection() {
+        guard enabled, let start, let point, let end = item(at: point) else { return }
+        selected = GallerySelection.applyingRange(
+            items: items, start: start, end: end, original: original, selecting: adding
+        )
+    }
+}
+
+extension View {
+    func gallerySelectionFrame(id: String, enabled: Bool) -> some View {
+        background {
+            if enabled {
+                GeometryReader { geometry in
+                    Color.clear.preference(
+                        key: GalleryTileFrames.self, value: [id: geometry.frame(in: .global)]
+                    )
+                }
+            }
+        }
+    }
+}
+
 struct GridMagnification: ViewModifier {
     @Binding var columns: Int
+    var enabled = true
 
     func body(content: Content) -> some View {
         content.simultaneousGesture(MagnificationGesture().onEnded { value in
+            guard enabled else { return }
             columns = GalleryGrid.adjustedColumns(columns, magnification: value)
         })
     }

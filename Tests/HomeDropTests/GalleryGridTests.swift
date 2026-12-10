@@ -3,6 +3,24 @@ import XCTest
 @testable import HomeDrop
 
 final class GalleryGridTests: XCTestCase {
+    func testRangeSelectionKeepsPreviousSelectionAndCanBeReversed() {
+        let items = ["a", "b", "c", "d", "e"]
+        XCTAssertEqual(
+            GallerySelection.applyingRange(
+                items: items, start: "d", end: "b", original: ["e"], selecting: true
+            ), ["b", "c", "d", "e"]
+        )
+        XCTAssertEqual(
+            GallerySelection.applyingRange(
+                items: items, start: "b", end: "c", original: ["a", "b", "c"], selecting: false
+            ), ["a"]
+        )
+        XCTAssertEqual(
+            GallerySelection.applyingRange(
+                items: items, start: "missing", end: "c", original: ["a"], selecting: true
+            ), ["a"]
+        )
+    }
     func testPinchChangesGridScaleWithinBounds() {
         XCTAssertEqual(GalleryGrid.adjustedColumns(3, magnification: 1.5), 2)
         XCTAssertEqual(GalleryGrid.adjustedColumns(2, magnification: 1.5), 2)

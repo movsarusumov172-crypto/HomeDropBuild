@@ -20,7 +20,9 @@ struct HomeDropApp: App {
             let work = Task { @MainActor in
                 backup.schedule()
                 var succeeded = true
-                if backup.isEnabled { succeeded = await backup.run() }
+                if backup.isEnabled || backup.hasPendingManualBackup {
+                    succeeded = await backup.run()
+                }
                 task.setTaskCompleted(success: succeeded)
             }
             task.expirationHandler = { work.cancel() }

@@ -467,6 +467,22 @@ final class CloudConnection {
         }
     }
 
+    func downloadForSharing(_ file: CloudFile, directory: URL) async throws -> URL {
+        guard let url = mediaURL(for: file) else { throw ConnectionError.invalidAddress }
+        let name = (file.name as NSString).lastPathComponent
+        guard !name.isEmpty, name != ".", name != ".." else {
+            throw ConnectionError.server("Некорректное имя файла")
+        }
+        let folder = directory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let (download, response) = try await session.download(from: url)
+        defer { removeTemporaryFile(download) }
+        try validate(response, data: Data())
+        let destination = folder.appendingPathComponent(name)
+        try FileManager.default.moveItem(at: download, to: destination)
+        return destination
+    }
+
     func retryDownload(_ retry: TransferRetry) async throws {
         guard isConnected, address == retry.address, deviceName == retry.deviceName else {
             throw ConnectionError.server("Подключитесь к исходной папке и повторите попытку")

@@ -30,6 +30,13 @@ struct PhoneLibraryView: View {
     @State private var search = ""
     @FocusState private var searchFocused: Bool
     @State private var searchMatches: Set<String>?
+    @State private var share: GalleryShare?
+    @State private var shareDirectory: URL?
+    @State private var infoAsset: PHAsset?
+    @State private var pendingDeletion: [PHAsset] = []
+    @State private var actionError: String?
+    @State private var albumAssets: [PHAsset] = []
+    @State private var sharingProgress: String?
     private var columns: [GridItem] { GalleryGrid.items(columnCount) }
 
     var body: some View {
@@ -41,6 +48,9 @@ struct PhoneLibraryView: View {
                             Section {
                                 ForEach(section.items, id: \.localIdentifier) { asset in
                                     phoneTile(asset)
+                                        .gallerySelectionFrame(
+                                            id: asset.localIdentifier, enabled: selecting
+                                        )
                                 }
                             } header: {
                                 if grouping != .all { GallerySectionHeader(title: section.title) }
@@ -50,7 +60,12 @@ struct PhoneLibraryView: View {
                     .scrollTargetLayout()
                 }
                 .scrollPosition(id: $position)
-                .modifier(GridMagnification(columns: $columnCount))
+                .defaultScrollAnchor(.bottom)
+                .modifier(GalleryDragSelection(
+                    enabled: selecting, items: sections.flatMap { $0.items.map(\.localIdentifier) },
+                    selected: $selected
+                ))
+                .modifier(GridMagnification(columns: $columnCount, enabled: !selecting))
                 .overlay {
                     if assets.isEmpty {
                         ContentUnavailableView("Медиатека пуста", systemImage: "photo")
@@ -67,6 +82,12 @@ struct PhoneLibraryView: View {
             }
         }
         .searchable(text: $search, prompt: "Имя файла")
+        .overlay {
+            if let sharingProgress {
+                ProgressView(sharingProgress).padding().background(.regularMaterial)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+            }
+        }
         .modifier(SearchKeyboardDismissal(focus: $searchFocused))
         .toolbar {
             GridScaleMenu(columns: $columnCount)
@@ -76,11 +97,38 @@ struct PhoneLibraryView: View {
                 if !selecting { selected.removeAll() }
             }
             .disabled(assets.isEmpty || transferring)
+            if selecting {
+                Button("Выбрать все") { selected.formUnion(filteredAssets.map(\.localIdentifier)) }
+            }
         }
         .safeAreaInset(edge: .bottom) {
             if selecting {
                 VStack {
                     if let message { Text(message).font(.footnote) }
+                    Text("Выбрано: \(selected.count)").font(.footnote)
+                    HStack {
+                        Button("Поделиться", systemImage: "square.and.arrow.up") {
+                            Task { await shareAssets(selectedAssets) }
+                        }
+                        Menu("Действия", systemImage: "ellipsis.circle") {
+                            Button("Добавить в альбом", systemImage: "folder.badge.plus") {
+                                albumAssets = selectedAssets
+                            }
+                            Button("В избранное", systemImage: "heart") {
+                                Task { await setFavorite(selectedAssets, value: true) }
+                            }
+                            Button("Скрыть", systemImage: "eye.slash") {
+                                Task { await setHidden(selectedAssets) }
+                            }
+                            Button("Дублировать", systemImage: "plus.square.on.square") {
+                                Task { await duplicateAssets(selectedAssets) }
+                            }
+                            Button("Удалить с телефона", systemImage: "trash", role: .destructive) {
+                                pendingDeletion = selectedAssets
+                            }
+                        }
+                    }
+                    .disabled(selected.isEmpty || transferring)
                     Button("Отправить на NAS: \(selected.count)") {
                         Task { await uploadSelection() }
                     }
@@ -95,14 +143,35 @@ struct PhoneLibraryView: View {
         .task {
             authorization = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
             guard authorization == .authorized || authorization == .limited else { return }
-            let options = PHFetchOptions()
-            options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
-            let result = PHAsset.fetchAssets(with: options)
-            var loaded: [PHAsset] = []
-            result.enumerateObjects { asset, _, _ in loaded.append(asset) }
-            assets = loaded
+            reloadAssets()
         }
         .task(id: "\(search):\(assets.count)") { await searchAssets() }
+        .sheet(item: $share, onDismiss: clearShare) { item in
+            GalleryShareSheet(files: item.files)
+        }
+        .sheet(isPresented: Binding(
+            get: { infoAsset != nil }, set: { if !$0 { infoAsset = nil } }
+        )) {
+            if let infoAsset { PhoneMediaInfoView(asset: infoAsset) }
+        }
+        .sheet(isPresented: Binding(
+            get: { !albumAssets.isEmpty }, set: { if !$0 { albumAssets = [] } }
+        )) { PhoneAlbumPicker(assets: albumAssets) }
+        .alert("Удалить с телефона?", isPresented: Binding(
+            get: { !pendingDeletion.isEmpty }, set: { if !$0 { pendingDeletion = [] } }
+        ), presenting: pendingDeletion) { targets in
+            Button("Удалить", role: .destructive) { Task { await deleteAssets(targets) } }
+            Button("Отмена", role: .cancel) { pendingDeletion = [] }
+        } message: { _ in Text("Копии на NAS не удалятся.") }
+        .alert("Не удалось выполнить действие", isPresented: Binding(
+            get: { actionError != nil }, set: { if !$0 { actionError = nil } }
+        )) {
+            Button("ОК", role: .cancel) { actionError = nil }
+        } message: { Text(actionError ?? "") }
+    }
+
+    private var selectedAssets: [PHAsset] {
+        assets.filter { selected.contains($0.localIdentifier) }
     }
 
     private var filteredAssets: [PHAsset] {
@@ -133,6 +202,36 @@ struct PhoneLibraryView: View {
                 PhoneThumbnail(asset: asset, size: 400)
             }
             .buttonStyle(.plain)
+            .contextMenu {
+                Button("Выбрать", systemImage: "checkmark.circle") {
+                    selecting = true
+                    selected = [asset.localIdentifier]
+                }
+                Button("Поделиться", systemImage: "square.and.arrow.up") {
+                    Task { await shareAssets([asset]) }
+                }
+                Button("Добавить в альбом", systemImage: "folder.badge.plus") {
+                    albumAssets = [asset]
+                }
+                Button(asset.isFavorite ? "Убрать из избранного" : "В избранное",
+                       systemImage: "heart") {
+                    Task { await setFavorite([asset], value: !asset.isFavorite) }
+                }
+                .disabled(!asset.canPerform(.properties))
+                Button("Скрыть", systemImage: "eye.slash") {
+                    Task { await setHidden([asset]) }
+                }
+                .disabled(!asset.canPerform(.properties))
+                Button("Дублировать", systemImage: "plus.square.on.square") {
+                    Task { await duplicateAssets([asset]) }
+                }
+                Button("Информация", systemImage: "info.circle") { infoAsset = asset }
+                Button("Удалить с телефона", systemImage: "trash", role: .destructive) {
+                    pendingDeletion = [asset]
+                }
+            } preview: {
+                PhoneContextPreview(asset: asset)
+            }
         }
     }
 
@@ -157,6 +256,123 @@ struct PhoneLibraryView: View {
     private func toggle(_ id: String) {
         if selected.contains(id) { selected.remove(id) }
         else { selected.insert(id) }
+    }
+
+    private func clearShare() {
+        if let shareDirectory { removeTemporaryDirectory(shareDirectory) }
+        shareDirectory = nil
+    }
+
+    private func reloadAssets() {
+        let options = PHFetchOptions()
+        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]
+        let result = PHAsset.fetchAssets(with: options)
+        var loaded: [PHAsset] = []
+        result.enumerateObjects { asset, _, _ in loaded.append(asset) }
+        assets = loaded
+    }
+
+    private func duplicateAssets(_ targets: [PHAsset]) async {
+        guard !targets.isEmpty else { return }
+        transferring = true
+        sharingProgress = "Подготовка копий…"
+        defer { transferring = false; sharingProgress = nil; reloadAssets() }
+        var completed = 0
+        do {
+            for asset in targets {
+                let directory = try galleryShareDirectory()
+                do {
+                    let resources = PHAssetResource.assetResources(for: asset).filter {
+                        [.photo, .video, .pairedVideo, .alternatePhoto].contains($0.type)
+                    }
+                    let files = try await exportPhoneAsset(asset, directory: directory)
+                    try await PHPhotoLibrary.shared().performChanges {
+                        let request = PHAssetCreationRequest.forAsset()
+                        request.creationDate = asset.creationDate
+                        request.location = asset.location
+                        for (resource, file) in zip(resources, files) {
+                            request.addResource(with: resource.type, fileURL: file, options: nil)
+                        }
+                    }
+                    removeTemporaryDirectory(directory)
+                } catch {
+                    removeTemporaryDirectory(directory)
+                    throw error
+                }
+                completed += 1
+                sharingProgress = "Создано копий: \(completed) из \(targets.count)"
+            }
+        } catch {
+            actionError = "Создано копий \(completed) из \(targets.count): "
+                + error.localizedDescription
+        }
+    }
+
+    private func shareAssets(_ targets: [PHAsset]) async {
+        guard !targets.isEmpty else { return }
+        transferring = true
+        sharingProgress = "Подготовка материалов…"
+        defer { transferring = false; sharingProgress = nil }
+        var directory: URL?
+        do {
+            let folder = try galleryShareDirectory()
+            directory = folder
+            var files: [URL] = []
+            for asset in targets {
+                files += try await exportPhoneAsset(asset, directory: folder)
+                sharingProgress = "Подготовлено \(files.count) файлов"
+            }
+            shareDirectory = folder
+            share = GalleryShare(files: files)
+        } catch {
+            if let directory { removeTemporaryDirectory(directory) }
+            actionError = error.localizedDescription
+        }
+    }
+
+    private func setFavorite(_ targets: [PHAsset], value: Bool) async {
+        guard targets.allSatisfy({ $0.canPerform(.properties) }) else {
+            actionError = "Некоторые материалы нельзя изменить."
+            return
+        }
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                for asset in targets { PHAssetChangeRequest(for: asset).isFavorite = value }
+            }
+            let updated = PHAsset.fetchAssets(
+                withLocalIdentifiers: targets.map(\.localIdentifier), options: nil
+            )
+            var byID: [String: PHAsset] = [:]
+            updated.enumerateObjects { asset, _, _ in byID[asset.localIdentifier] = asset }
+            assets = assets.map { byID[$0.localIdentifier] ?? $0 }
+        } catch { actionError = error.localizedDescription }
+    }
+
+    private func setHidden(_ targets: [PHAsset]) async {
+        guard targets.allSatisfy({ $0.canPerform(.properties) }) else {
+            actionError = "Некоторые материалы нельзя скрыть."
+            return
+        }
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                for asset in targets { PHAssetChangeRequest(for: asset).isHidden = true }
+            }
+            let ids = Set(targets.map(\.localIdentifier))
+            assets.removeAll { ids.contains($0.localIdentifier) }
+            selected.subtract(ids)
+        } catch { actionError = error.localizedDescription }
+    }
+
+    private func deleteAssets(_ targets: [PHAsset]) async {
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                PHAssetChangeRequest.deleteAssets(targets as NSArray)
+            }
+            let ids = Set(targets.map(\.localIdentifier))
+            assets.removeAll { ids.contains($0.localIdentifier) }
+            selected.subtract(ids)
+        } catch { actionError = error.localizedDescription }
+        pendingDeletion = []
     }
 
     private func uploadSelection() async {
@@ -447,13 +663,20 @@ struct CloudLibraryView: View {
     @State private var transferring = false
     @State private var message: String?
     @State private var lockedFolders: [String] = []
+    @State private var share: GalleryShare?
+    @State private var shareDirectory: URL?
+    @State private var infoMedia: CloudMedia?
+    @State private var pendingDeletion: [CloudMedia] = []
+    @State private var actionError: String?
+    @State private var albumMedia: [CloudMedia] = []
+    @State private var sharingProgress: String?
     private var columns: [GridItem] { GalleryGrid.items(columnCount) }
 
     var body: some View {
         Group {
-            if loading {
+            if loading && files.isEmpty {
                 ProgressView("Загрузка медиатеки")
-            } else if let error {
+            } else if let error, files.isEmpty {
                 ContentUnavailableView {
                     Label("Не удалось загрузить медиатеку", systemImage: "wifi.slash")
                 } description: {
@@ -469,6 +692,12 @@ struct CloudLibraryView: View {
                 }
             } else {
                 ScrollView {
+                    if let error {
+                        Text("Не удалось обновить медиатеку: \(error)")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .padding()
+                    }
                     if !lockedFolders.isEmpty {
                         Text("Нужно открыть папки: \(lockedFolders.joined(separator: ", "))")
                             .font(.footnote)
@@ -478,7 +707,10 @@ struct CloudLibraryView: View {
                     LazyVGrid(columns: columns, spacing: 2) {
                         ForEach(sections) { section in
                             Section {
-                                ForEach(section.items) { media in cloudTile(media) }
+                                ForEach(section.items) { media in
+                                    cloudTile(media)
+                                        .gallerySelectionFrame(id: media.id, enabled: selecting)
+                                }
                             } header: {
                                 if grouping != .all { GallerySectionHeader(title: section.title) }
                             }
@@ -487,11 +719,22 @@ struct CloudLibraryView: View {
                     .scrollTargetLayout()
                 }
                 .scrollPosition(id: $position)
-                .modifier(GridMagnification(columns: $columnCount))
+                .defaultScrollAnchor(.bottom)
+                .modifier(GalleryDragSelection(
+                    enabled: selecting, items: sections.flatMap { $0.items.map(\.id) },
+                    selected: $selected
+                ))
+                .modifier(GridMagnification(columns: $columnCount, enabled: !selecting))
                 .refreshable { await load() }
             }
         }
         .searchable(text: $search, prompt: "Поиск фото и видео")
+        .overlay {
+            if let sharingProgress {
+                ProgressView(sharingProgress).padding().background(.regularMaterial)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+            }
+        }
         .modifier(SearchKeyboardDismissal(focus: $searchFocused))
         .toolbar {
             GridScaleMenu(columns: $columnCount)
@@ -501,11 +744,33 @@ struct CloudLibraryView: View {
                 if !selecting { selected.removeAll() }
             }
             .disabled(files.isEmpty || transferring)
+            if selecting {
+                Button("Выбрать все") { selected.formUnion(filteredFiles.map(\.id)) }
+            }
         }
         .safeAreaInset(edge: .bottom) {
             if selecting {
                 VStack {
                     if let message { Text(message).font(.footnote) }
+                    Text("Выбрано: \(selected.count)").font(.footnote)
+                    HStack {
+                        Button("Поделиться", systemImage: "square.and.arrow.up") {
+                            Task { await shareMedia(selectedMedia) }
+                        }
+                        Menu("Действия", systemImage: "ellipsis.circle") {
+                            Button("Добавить в альбом", systemImage: "folder.badge.plus") {
+                                albumMedia = selectedMedia
+                            }
+                            Button("В избранное", systemImage: "heart") {
+                                Task { await addFavorites(selectedMedia) }
+                            }
+                            Button("Удалить с NAS", systemImage: "trash", role: .destructive) {
+                                pendingDeletion = selectedMedia
+                            }
+                        }
+                        .disabled(!selectedMedia.allSatisfy { $0.file.url.hasPrefix("/media/") })
+                    }
+                    .disabled(selected.isEmpty || transferring)
                     Button("Сохранить на телефон: \(selected.count)") {
                         Task { await downloadSelection() }
                     }
@@ -520,6 +785,30 @@ struct CloudLibraryView: View {
         .task(id: libraryRevision) {
             await load()
         }
+        .sheet(item: $share, onDismiss: clearShare) { item in
+            GalleryShareSheet(files: item.files)
+        }
+        .sheet(item: $infoMedia) { media in CloudMediaInfoView(media: media) }
+        .sheet(isPresented: Binding(
+            get: { !albumMedia.isEmpty }, set: { if !$0 { albumMedia = [] } }
+        )) { CloudAlbumPicker(media: albumMedia) }
+        .alert("Переместить в недавно удалённые?", isPresented: Binding(
+            get: { !pendingDeletion.isEmpty }, set: { if !$0 { pendingDeletion = [] } }
+        ), presenting: pendingDeletion) { targets in
+            Button("Переместить", role: .destructive) { Task { await deleteMedia(targets) } }
+            Button("Отмена", role: .cancel) { pendingDeletion = [] }
+        } message: { _ in
+            Text("Копии на телефоне не удалятся. Автобэкап может загрузить их снова.")
+        }
+        .alert("Не удалось выполнить действие", isPresented: Binding(
+            get: { actionError != nil }, set: { if !$0 { actionError = nil } }
+        )) {
+            Button("ОК", role: .cancel) { actionError = nil }
+        } message: { Text(actionError ?? "") }
+    }
+
+    private var selectedMedia: [CloudMedia] {
+        files.filter { selected.contains($0.id) }
     }
 
     private var libraryRevision: String {
@@ -561,7 +850,93 @@ struct CloudLibraryView: View {
                 CloudThumbnail(media: media)
             }
             .buttonStyle(.plain)
+            .contextMenu {
+                Button("Выбрать", systemImage: "checkmark.circle") {
+                    selecting = true
+                    selected = [media.id]
+                }
+                Button("Поделиться", systemImage: "square.and.arrow.up") {
+                    Task { await shareMedia([media]) }
+                }
+                Button("Сохранить на телефон", systemImage: "square.and.arrow.down") {
+                    Task { await saveMedia(media) }
+                }
+                if media.file.url.hasPrefix("/media/") {
+                    Button("Добавить в альбом", systemImage: "folder.badge.plus") {
+                        albumMedia = [media]
+                    }
+                    Button("Добавить в избранное", systemImage: "heart") {
+                        Task { await addFavorites([media]) }
+                    }
+                    Button("Удалить с NAS", systemImage: "trash", role: .destructive) {
+                        pendingDeletion = [media]
+                    }
+                }
+                Button("Информация", systemImage: "info.circle") { infoMedia = media }
+            } preview: {
+                CloudContextPreview(media: media)
+            }
         }
+    }
+
+    private func clearShare() {
+        if let shareDirectory { removeTemporaryDirectory(shareDirectory) }
+        shareDirectory = nil
+    }
+
+    private func shareMedia(_ targets: [CloudMedia]) async {
+        guard !targets.isEmpty else { return }
+        transferring = true
+        sharingProgress = "Загрузка материалов…"
+        defer { transferring = false; sharingProgress = nil }
+        var directory: URL?
+        do {
+            let folder = try galleryShareDirectory()
+            directory = folder
+            var files: [URL] = []
+            for media in targets {
+                files.append(try await connection.downloadForSharing(media.file, directory: folder))
+                sharingProgress = "Подготовлено \(files.count) из \(targets.count)"
+            }
+            shareDirectory = folder
+            share = GalleryShare(files: files)
+        } catch {
+            if let directory { removeTemporaryDirectory(directory) }
+            actionError = error.localizedDescription
+        }
+    }
+
+    private func saveMedia(_ media: CloudMedia) async {
+        do { try await connection.saveToPhotoLibrary(media.file, isVideo: media.isVideo) }
+        catch { actionError = error.localizedDescription }
+    }
+
+    private func addFavorites(_ targets: [CloudMedia]) async {
+        do {
+            let current = Set(try await connection.favorites())
+            for media in targets {
+                let item = CloudAlbumItem(
+                    kind: media.isVideo ? "video" : "photo", name: media.file.name
+                )
+                if !current.contains(item) {
+                    _ = try await connection.toggleFavorite(media.file, isVideo: media.isVideo)
+                }
+            }
+        } catch { actionError = error.localizedDescription }
+    }
+
+    private func deleteMedia(_ targets: [CloudMedia]) async {
+        var completed = 0
+        do {
+            for media in targets {
+                try await connection.moveToTrash(media.file, kind: media.isVideo ? "video" : "photo")
+                selected.remove(media.id)
+                completed += 1
+            }
+        } catch {
+            actionError = "Перемещено \(completed) из \(targets.count): \(error.localizedDescription)"
+        }
+        pendingDeletion = []
     }
 
     private func downloadSelection() async {
@@ -606,7 +981,10 @@ struct CloudLibraryView: View {
                 all += folderPhotos.map { CloudMedia(file: $0, isVideo: false) }
                 all += folderVideos.map { CloudMedia(file: $0, isVideo: true) }
             }
-            files = all.sorted { $0.file.modifiedAtMs > $1.file.modifiedAtMs }
+            files = all.sorted {
+                if $0.file.modifiedAtMs == $1.file.modifiedAtMs { return $0.id < $1.id }
+                return $0.file.modifiedAtMs < $1.file.modifiedAtMs
+            }
             error = nil
         } catch {
             self.error = error.localizedDescription

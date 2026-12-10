@@ -136,7 +136,7 @@ struct SettingsView: View {
                     set: { backup.isEnabled = $0 }
                 ))
                 Button("Скопировать сейчас") {
-                    Task { await backup.run() }
+                    Task { await backup.runNow() }
                 }
                 .disabled(backup.isRunning)
                 Text(backup.status)
