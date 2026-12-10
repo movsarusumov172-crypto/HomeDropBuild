@@ -36,7 +36,7 @@ struct LinkedFoldersView: View {
                 Button("Подключить") { Task { await change(action: "connect", name: name) } }
                     .disabled(working || name.trimmingCharacters(in: .whitespaces).isEmpty)
                 Text("Подключайте только папки, к которым у вас есть доступ. "
-                     + "После перезапуска сервера потребуется подключить их снова.")
+                     + "После перезапуска сервера защищённую папку нужно открыть снова.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 if let error { Text(error).foregroundStyle(.red) }
