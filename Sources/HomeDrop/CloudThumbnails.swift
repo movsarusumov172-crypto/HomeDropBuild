@@ -82,7 +82,7 @@ actor CloudThumbnails {
             removeTemporaryFile(download)
             guard fallbackToOriginal else { throw ThumbnailError.unavailable }
             request.url = url
-            (download, response) = try await download(session: session, request: request)
+            (download, response) = try await self.download(session: session, request: request)
         }
         defer { removeTemporaryFile(download) }
         guard let http = response as? HTTPURLResponse else {
