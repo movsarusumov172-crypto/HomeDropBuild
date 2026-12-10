@@ -138,6 +138,11 @@ final class MediaBackup {
         "backupIndexV2:\(connection.address):\(connection.deviceName)"
     }
 
+    var requiresBackupRescan: Bool {
+        let oldKey = "backupIndex:\(connection.address):\(connection.deviceName)"
+        return defaults.object(forKey: oldKey) != nil && defaults.object(forKey: indexKey) == nil
+    }
+
     private func readIndex() throws -> [String: BackupRecord] {
         guard let value = defaults.object(forKey: indexKey) else { return [:] }
         guard let data = value as? Data else {

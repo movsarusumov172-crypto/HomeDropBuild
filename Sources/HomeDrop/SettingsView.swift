@@ -37,17 +37,19 @@ struct SettingsView: View {
                 }
                 Button("Зарегистрировать устройство") {
                     connection.address = address
+                    let shouldRemember = rememberPassword
                     Task {
                         let registered = await connection.register(
                             name: deviceName, claimExisting: claimExisting, password: password
                         )
-                        if registered && rememberPassword && !password.isEmpty {
+                        if registered && shouldRemember && !password.isEmpty {
                             do {
                                 try FolderPasswordStore().save(
                                     password,
                                     address: connection.address,
                                     device: connection.deviceName
                                 )
+                                rememberPassword = true
                                 passwordMessage = "Пароль сохранён в связке ключей iPhone."
                             } catch { passwordMessage = error.localizedDescription }
                         }
@@ -57,15 +59,17 @@ struct SettingsView: View {
                 .disabled(deviceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Button("Разблокировать папку") {
                     connection.address = address
+                    let shouldRemember = rememberPassword
                     Task {
                         let unlocked = await connection.unlock(password: password)
-                        if unlocked && rememberPassword {
+                        if unlocked && shouldRemember {
                             do {
                                 try FolderPasswordStore().save(
                                     password,
                                     address: connection.address,
                                     device: connection.deviceName
                                 )
+                                rememberPassword = true
                                 passwordMessage = "Пароль сохранён в связке ключей iPhone."
                             } catch { passwordMessage = error.localizedDescription }
                         }
@@ -110,6 +114,11 @@ struct SettingsView: View {
                 Text(backup.status)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+                if backup.requiresBackupRescan {
+                    Text("Первое копирование после обновления может создать повторные копии.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
                 Text("iOS выбирает время фонового запуска. Передача использует не мобильную сеть.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -118,6 +127,27 @@ struct SettingsView: View {
                 LabeledContent("Приложение", value: "HomeDrop")
             }
         }
-        .onAppear { address = connection.address }
+        .onAppear {
+            address = connection.address
+            updatePasswordState()
+        }
+        .onChange(of: connection.deviceName) { _, _ in updatePasswordState() }
+        .onChange(of: rememberPassword) { wasRemembered, isRemembered in
+            guard wasRemembered && !isRemembered && !connection.deviceName.isEmpty else { return }
+            do {
+                try FolderPasswordStore().remove(
+                    address: connection.address, device: connection.deviceName
+                )
+            } catch { passwordMessage = error.localizedDescription }
+        }
+    }
+
+    private func updatePasswordState() {
+        guard !connection.deviceName.isEmpty else { return }
+        do {
+            rememberPassword = try FolderPasswordStore().load(
+                address: connection.address, device: connection.deviceName
+            ) != nil
+        } catch { passwordMessage = error.localizedDescription }
     }
 }

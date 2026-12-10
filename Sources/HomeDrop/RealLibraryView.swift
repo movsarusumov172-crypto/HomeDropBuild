@@ -511,6 +511,7 @@ struct CloudPhotoView: View {
     @State private var player: AVPlayer?
     @State private var saving = false
     @State private var message: String?
+    @State private var savingOffline = false
 
     var body: some View {
         VStack {
@@ -540,6 +541,19 @@ struct CloudPhotoView: View {
             }
             .disabled(saving)
             .homeDropActionStyle()
+            Button("Сохранить для офлайна") {
+                savingOffline = true
+                Task {
+                    do {
+                        _ = try await connection.downloadFile(media.file)
+                        message = "Копия доступна в разделе «Файлы» → «Телефон»."
+                    } catch {
+                        message = "Не удалось сохранить копию: \(error.localizedDescription)"
+                    }
+                    savingOffline = false
+                }
+            }
+            .disabled(savingOffline)
             if let message { Text(message).font(.footnote) }
         }
         .navigationTitle("NAS")
