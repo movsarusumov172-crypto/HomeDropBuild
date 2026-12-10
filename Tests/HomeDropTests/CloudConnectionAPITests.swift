@@ -8,6 +8,7 @@ private final class FakeServer: URLProtocol {
     static var imageData = Data()
     static var cacheControl: String?
     static var lastModified: String?
+    static var thumbnailFailures = 0
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -61,9 +62,14 @@ private final class FakeServer: URLProtocol {
         let notModified = Self.cacheControl == "private, no-cache"
             && request.value(forHTTPHeaderField: "If-Modified-Since") == Self.lastModified
             && Self.lastModified != nil
+        var status = notModified ? 304 : 200
+        if path == "/media/photo/sample.png" && Self.thumbnailFailures > 0 {
+            Self.thumbnailFailures -= 1
+            status = 503
+        }
         guard let url = request.url,
               let response = HTTPURLResponse(
-                url: url, statusCode: notModified ? 304 : 200, httpVersion: nil,
+                url: url, statusCode: status, httpVersion: nil,
                 headerFields: headers
               ) else { return }
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
@@ -267,6 +273,29 @@ final class CloudConnectionAPITests: XCTestCase {
             FakeServer.requests.last?.value(forHTTPHeaderField: "If-Modified-Since"),
             FakeServer.lastModified
         )
+    }
+
+    func testThumbnailRetriesWhenServerIsBusy() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FakeServer.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel(); FakeServer.thumbnailFailures = 0 }
+        FakeServer.requests = []
+        FakeServer.thumbnailFailures = 2
+        FakeServer.imageData = UIGraphicsImageRenderer(size: CGSize(width: 20, height: 20))
+            .pngData { context in
+                UIColor.purple.setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 20, height: 20))
+            }
+        let connection = CloudConnection(session: session, uploadSession: session)
+        connection.address = "http://example.test:8090"
+        let file = CloudFile(
+            name: "sample.png", size: Int64(FakeServer.imageData.count),
+            modifiedAtMs: 1, url: "/media/photo/sample.png"
+        )
+        let image = try await connection.thumbnail(for: file)
+        XCTAssertEqual(image.size.width, 20)
+        XCTAssertEqual(FakeServer.requests.count, 3)
     }
 
     func testDownloadsOfflineFileAndRecordsCompletion() async throws {

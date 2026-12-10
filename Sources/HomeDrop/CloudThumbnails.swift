@@ -62,7 +62,7 @@ actor CloudThumbnails {
         if !fallbackToOriginal && target != url {
             var probe = request
             probe.httpMethod = "HEAD"
-            let (_, response) = try await session.data(for: probe)
+            let (_, response) = try await requestMetadata(session: session, request: probe)
             guard let http = response as? HTTPURLResponse else {
                 throw ConnectionError.server("Сервер вернул неизвестный ответ")
             }
@@ -77,12 +77,12 @@ actor CloudThumbnails {
         if let modified = cached?.lastModified {
             request.setValue(modified, forHTTPHeaderField: "If-Modified-Since")
         }
-        var (download, response) = try await session.download(for: request)
+        var (download, response) = try await download(session: session, request: request)
         if let http = response as? HTTPURLResponse, http.statusCode == 415, target != url {
             removeTemporaryFile(download)
             guard fallbackToOriginal else { throw ThumbnailError.unavailable }
             request.url = url
-            (download, response) = try await session.download(for: request)
+            (download, response) = try await download(session: session, request: request)
         }
         defer { removeTemporaryFile(download) }
         guard let http = response as? HTTPURLResponse else {
@@ -144,6 +144,31 @@ actor CloudThumbnails {
         defer { release() }
         let duration = try await AVURLAsset(url: url).load(.duration).seconds
         return duration.isFinite && duration >= 0 ? duration : nil
+    }
+
+    private func download(
+        session: URLSession, request: URLRequest
+    ) async throws -> (URL, URLResponse) {
+        for attempt in 0..<4 {
+            let result = try await session.download(for: request)
+            guard let response = result.1 as? HTTPURLResponse,
+                  response.statusCode == 503, attempt < 3 else { return result }
+            removeTemporaryFile(result.0)
+            try await Task.sleep(nanoseconds: UInt64(300_000_000 * (1 << attempt)))
+        }
+        throw ConnectionError.server("Не удалось загрузить миниатюру")
+    }
+
+    private func requestMetadata(
+        session: URLSession, request: URLRequest
+    ) async throws -> (Data, URLResponse) {
+        for attempt in 0..<4 {
+            let result = try await session.data(for: request)
+            guard let response = result.1 as? HTTPURLResponse,
+                  response.statusCode == 503, attempt < 3 else { return result }
+            try await Task.sleep(nanoseconds: UInt64(300_000_000 * (1 << attempt)))
+        }
+        throw ConnectionError.server("Не удалось загрузить сведения о миниатюре")
     }
 
     private func acquire() async throws {
