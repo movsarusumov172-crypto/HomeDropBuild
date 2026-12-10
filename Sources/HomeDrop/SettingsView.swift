@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct SettingsView: View {
+    private enum Field { case address, deviceName, password }
+
     @AppStorage("appearance") private var appearance = "system"
     @Environment(CloudConnection.self) private var connection
     @Environment(MediaBackup.self) private var backup
@@ -13,6 +15,7 @@ struct SettingsView: View {
     @State private var passwordMessage: String?
     @State private var storage: CloudStorageInfo?
     @State private var storageError: String?
+    @FocusState private var focusedField: Field?
 
     var body: some View {
         Form {
@@ -22,16 +25,20 @@ struct SettingsView: View {
                     "HomeDrop", value: connection.isConnected ? "Подключён" : "Нет связи"
                 )
                 TextField("Адрес сервера HomeDrop", text: $address)
+                    .focused($focusedField, equals: .address)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
                 Button("Подключиться") {
+                    focusedField = nil
                     connection.address = address
                     Task { await connection.connect() }
                 }
                 TextField("Имя нового устройства", text: $deviceName)
+                    .focused($focusedField, equals: .deviceName)
                 Toggle("Использовать существующую папку", isOn: $claimExisting)
                 SecureField("Пароль папки, если установлен", text: $password)
+                    .focused($focusedField, equals: .password)
                 Toggle("Запомнить пароль для резервного копирования", isOn: $rememberPassword)
                 if address.lowercased().hasPrefix("http://") {
                     Text("При HTTP пароль и файлы передаются без шифрования в локальной сети.")
@@ -39,6 +46,7 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
                 Button("Зарегистрировать устройство") {
+                    focusedField = nil
                     connection.address = address
                     let shouldRemember = rememberPassword
                     Task {
@@ -61,6 +69,7 @@ struct SettingsView: View {
                 }
                 .disabled(deviceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Button("Разблокировать папку") {
+                    focusedField = nil
                     connection.address = address
                     let shouldRemember = rememberPassword
                     Task {
@@ -164,6 +173,14 @@ struct SettingsView: View {
                 LabeledContent(
                     "Версия", value: appVersion
                 )
+            }
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .onSubmit { focusedField = nil }
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Готово") { focusedField = nil }
             }
         }
         .onAppear {

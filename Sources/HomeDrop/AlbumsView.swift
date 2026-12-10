@@ -31,6 +31,7 @@ struct PhoneAlbumsView: View {
     @State private var name = ""
     @State private var error: String?
     @State private var search = ""
+    @FocusState private var searchFocused: Bool
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 14), count: 2)
 
     var body: some View {
@@ -84,6 +85,8 @@ struct PhoneAlbumsView: View {
             }
         }
         .searchable(text: $search, prompt: "Поиск альбомов")
+        .searchFocused($searchFocused)
+        .onSubmit(of: .search) { searchFocused = false }
         .toolbar {
             Button("Создать альбом", systemImage: "plus") { name = ""; creating = true }
                 .disabled(authorization != .authorized && authorization != .limited)

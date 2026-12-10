@@ -1,12 +1,15 @@
 import SwiftUI
 
 struct LinkedFoldersView: View {
+    private enum Field { case name, password }
+
     @Environment(CloudConnection.self) private var connection
     @State private var folders: [LinkedFolder] = []
     @State private var name = ""
     @State private var password = ""
     @State private var error: String?
     @State private var working = false
+    @FocusState private var focusedField: Field?
 
     var body: some View {
         Form {
@@ -32,9 +35,14 @@ struct LinkedFoldersView: View {
             }
             Section("Подключить папку") {
                 TextField("Имя папки устройства на NAS", text: $name)
+                    .focused($focusedField, equals: .name)
                 SecureField("Пароль папки, если установлен", text: $password)
-                Button("Подключить") { Task { await change(action: "connect", name: name) } }
-                    .disabled(working || name.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .focused($focusedField, equals: .password)
+                Button("Подключить") {
+                    focusedField = nil
+                    Task { await change(action: "connect", name: name) }
+                }
+                .disabled(working || name.trimmingCharacters(in: .whitespaces).isEmpty)
                 Text("Подключайте только папки, к которым у вас есть доступ. "
                      + "После перезапуска сервера защищённую папку нужно открыть снова.")
                     .font(.footnote)
@@ -43,6 +51,14 @@ struct LinkedFoldersView: View {
             }
         }
         .navigationTitle("Папки NAS")
+        .scrollDismissesKeyboard(.interactively)
+        .onSubmit { focusedField = nil }
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Готово") { focusedField = nil }
+            }
+        }
         .task { await load() }
     }
 

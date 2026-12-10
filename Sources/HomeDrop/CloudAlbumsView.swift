@@ -8,6 +8,7 @@ struct CloudAlbumsView: View {
     @State private var availableItems = Set<CloudAlbumItem>()
     @State private var error: String?
     @State private var search = ""
+    @FocusState private var searchFocused: Bool
     @State private var showingCreate = false
     @State private var name = ""
     @State private var renaming: CloudAlbum?
@@ -66,6 +67,8 @@ struct CloudAlbumsView: View {
             }
         }
         .searchable(text: $search, prompt: "Поиск альбомов")
+        .searchFocused($searchFocused)
+        .onSubmit(of: .search) { searchFocused = false }
         .scrollPosition(id: $position)
         .toolbar {
             Button("Создать альбом", systemImage: "plus") { name = ""; showingCreate = true }

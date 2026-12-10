@@ -28,6 +28,7 @@ struct PhoneLibraryView: View {
     @State private var transferring = false
     @State private var message: String?
     @State private var search = ""
+    @FocusState private var searchFocused: Bool
     @State private var searchMatches: Set<String>?
     private var columns: [GridItem] { GalleryGrid.items(columnCount) }
 
@@ -66,6 +67,8 @@ struct PhoneLibraryView: View {
             }
         }
         .searchable(text: $search, prompt: "Имя файла")
+        .searchFocused($searchFocused)
+        .onSubmit(of: .search) { searchFocused = false }
         .toolbar {
             GridScaleMenu(columns: $columnCount)
             GalleryGroupingMenu(grouping: $groupingName)
@@ -439,6 +442,7 @@ struct CloudLibraryView: View {
     @State private var error: String?
     @State private var loading = false
     @State private var search = ""
+    @FocusState private var searchFocused: Bool
     @State private var selecting = false
     @State private var selected = Set<String>()
     @State private var transferring = false
@@ -489,6 +493,8 @@ struct CloudLibraryView: View {
             }
         }
         .searchable(text: $search, prompt: "Поиск фото и видео")
+        .searchFocused($searchFocused)
+        .onSubmit(of: .search) { searchFocused = false }
         .toolbar {
             GridScaleMenu(columns: $columnCount)
             GalleryGroupingMenu(grouping: $groupingName)

@@ -171,6 +171,7 @@ struct CloudFilesList: View {
     let path: String
     @Environment(CloudConnection.self) private var connection
     @State private var search = ""
+    @FocusState private var searchFocused: Bool
     @State private var creating = false
     @State private var folderName = ""
     @State private var error: String?
@@ -219,6 +220,8 @@ struct CloudFilesList: View {
             ForEach(children) { file in CloudFileRow(file: file) }
         }
         .searchable(text: $search, prompt: "Поиск в папке")
+        .searchFocused($searchFocused)
+        .onSubmit(of: .search) { searchFocused = false }
         .task(id: connection.mediaRevision) { await reload() }
         .toolbar { Button("Создать папку", systemImage: "folder.badge.plus") { creating = true } }
         .alert("Новая папка", isPresented: $creating) {

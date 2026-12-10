@@ -49,6 +49,7 @@ struct HomeView: View {
             .tabItem { Label("Настройки", systemImage: "gearshape") }
             .tag(AppTab.settings)
         }
+        .scrollDismissesKeyboard(.interactively)
     }
 
     @ToolbarContentBuilder
