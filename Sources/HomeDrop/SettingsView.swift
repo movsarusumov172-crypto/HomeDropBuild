@@ -91,6 +91,8 @@ struct SettingsView: View {
                 if let error = connection.errorMessage {
                     Text(error).foregroundStyle(.red)
                 }
+                NavigationLink("Дополнительные папки NAS") { LinkedFoldersView() }
+                    .disabled(!connection.isConnected)
                 Text("Сервер HomeDrop работает на ПК и обращается к NAS по сети.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)

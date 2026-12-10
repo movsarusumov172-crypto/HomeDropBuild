@@ -5,6 +5,10 @@ import XCTest
 final class CloudConnectionTests: XCTestCase {
     func testAcceptsLocalServerAddress() {
         XCTAssertNotNil(CloudConnection.validatedServerURL("http://192.168.0.57:8090"))
+        XCTAssertEqual(
+            CloudConnection.validatedServerURL("http://192.168.0.57:8090/")?.absoluteString,
+            "http://192.168.0.57:8090"
+        )
     }
 
     func testRejectsAddressesWithCredentialsOrPaths() {

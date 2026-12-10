@@ -23,6 +23,26 @@ struct CloudAlbum: Decodable, Identifiable {
     let items: [CloudAlbumItem]
 }
 
+struct LinkedFolder: Decodable, Identifiable {
+    let name: String
+    let isUnlocked: Bool
+    var id: String { name }
+}
+
+private struct LinkedFoldersResponse: Decodable {
+    let folders: [LinkedFolder]
+}
+
+private struct LinkedFolderOperation: Encodable {
+    let action: String
+    let name: String
+    let password: String?
+}
+
+private struct OperationResult: Decodable {
+    let ok: Bool
+}
+
 private struct CloudAlbums: Decodable {
     let albums: [CloudAlbum]
 }
@@ -99,18 +119,20 @@ final class CloudConnection {
     var errorMessage: String?
     var isConnected = false
     var needsUnlock = false
+    var linkedRevision = 0
 
     static func validatedServerURL(_ address: String) -> URL? {
-        guard let components = URLComponents(string: address),
+        guard var components = URLComponents(string: address),
               ["http", "https"].contains(components.scheme?.lowercased() ?? ""),
               components.host != nil,
               components.user == nil,
               components.password == nil,
-              components.path.isEmpty,
+              components.path.isEmpty || components.path == "/",
               components.query == nil,
               components.fragment == nil else {
             return nil
         }
+        components.path = ""
         return components.url
     }
 
@@ -119,6 +141,8 @@ final class CloudConnection {
     func connect() async {
         needsUnlock = false
         do {
+            guard let baseURL else { throw ConnectionError.invalidAddress }
+            if address != baseURL.absoluteString { address = baseURL.absoluteString }
             let device: CurrentDevice = try await request(path: "/api/me")
             deviceName = device.name
             guard !device.isLocked || device.isUnlocked else {
@@ -175,6 +199,32 @@ final class CloudConnection {
         return response.albums
     }
 
+    func linkedFolders() async throws -> [LinkedFolder] {
+        let response: LinkedFoldersResponse = try await request(path: "/api/linked-folders")
+        return response.folders
+    }
+
+    func changeLinkedFolder(action: String, name: String, password: String? = nil) async throws {
+        let body = try JSONEncoder().encode(
+            LinkedFolderOperation(action: action, name: name, password: password)
+        )
+        let response: OperationResult = try await request(path: "/api/linked-folders", body: body)
+        guard response.ok else { throw ConnectionError.server("Сервер не подключил папку") }
+        linkedRevision += 1
+    }
+
+    func linkedFiles(folder: String, kind: String) async throws -> [CloudFile] {
+        var components = URLComponents()
+        components.path = "/api/linked-files"
+        components.queryItems = [
+            URLQueryItem(name: "folder", value: folder),
+            URLQueryItem(name: "kind", value: kind),
+        ]
+        guard let path = components.string else { throw ConnectionError.invalidAddress }
+        let response: CloudFiles = try await request(path: path)
+        return response.files
+    }
+
     func changeAlbum(
         action: String, id: String? = nil, name: String? = nil, item: CloudAlbumItem? = nil
     ) async throws -> [CloudAlbum] {
@@ -185,7 +235,8 @@ final class CloudConnection {
     }
 
     func mediaURL(for file: CloudFile) -> URL? {
-        guard file.url.hasPrefix("/media/"), let baseURL else { return nil }
+        guard file.url.hasPrefix("/media/") || file.url.hasPrefix("/linked/") else { return nil }
+        guard let baseURL else { return nil }
         return URL(string: file.url, relativeTo: baseURL)?.absoluteURL
     }
 
@@ -204,8 +255,13 @@ final class CloudConnection {
         let destination = directory
             .appendingPathComponent((file.name as NSString).lastPathComponent)
         try FileManager.default.moveItem(at: download, to: destination)
+        let timestamp = file.modifiedAtMs / 1000
+        let date = timestamp.isFinite && timestamp > 0
+            && timestamp < Date.distantFuture.timeIntervalSince1970
+            ? Date(timeIntervalSince1970: timestamp) : nil
         try await PHPhotoLibrary.shared().performChanges {
             let creation = PHAssetCreationRequest.forAsset()
+            creation.creationDate = date
             creation.addResource(
                 with: isVideo ? .video : .photo, fileURL: destination, options: nil
             )

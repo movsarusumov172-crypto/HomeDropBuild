@@ -21,6 +21,11 @@ private final class FakeServer: URLProtocol {
             responseBody = #"{"kind":"photo","name":"test.jpg"}"#
         case "/api/albums":
             responseBody = #"{"albums":[{"id":"album-1","name":"Поездка","items":[]}]}"#
+        case "/api/linked-folders":
+            responseBody = #"{"folders":[{"name":"Семья","isUnlocked":true}]}"#
+        case "/api/linked-files":
+            responseBody = #"{"files":[{"name":"photo.jpg","size":3,"modifiedAtMs":1,"#
+                + #""url":"/linked/family/media/photo/photo.jpg"}]}"#
         default:
             responseBody = "{}"
         }
@@ -75,5 +80,24 @@ final class CloudConnectionAPITests: XCTestCase {
         XCTAssertEqual(albums.first?.name, "Поездка")
         XCTAssertEqual(created.first?.id, "album-1")
         XCTAssertEqual(FakeServer.requests.map(\.httpMethod), ["GET", "POST"])
+    }
+
+    func testLoadsMediaFromLinkedFolder() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FakeServer.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        FakeServer.requests = []
+        let connection = CloudConnection(session: session, uploadSession: session)
+        connection.address = "http://example.test:8090"
+
+        let folders = try await connection.linkedFolders()
+        let files = try await connection.linkedFiles(folder: "Семья", kind: "photo")
+        XCTAssertEqual(folders.first?.name, "Семья")
+        XCTAssertEqual(files.first?.name, "photo.jpg")
+        let query = FakeServer.requests.last?.url.flatMap {
+            URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems
+        }
+        XCTAssertEqual(query?.first { $0.name == "folder" }?.value, "Семья")
     }
 }

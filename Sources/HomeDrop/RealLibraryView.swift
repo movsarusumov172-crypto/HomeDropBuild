@@ -300,6 +300,7 @@ struct CloudLibraryView: View {
     @State private var selected = Set<String>()
     @State private var transferring = false
     @State private var message: String?
+    @State private var lockedFolders: [String] = []
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 3)
 
     var body: some View {
@@ -313,9 +314,21 @@ struct CloudLibraryView: View {
                     Text(error)
                 }
             } else if filteredFiles.isEmpty {
-                ContentUnavailableView("Нет фотографий", systemImage: "photo")
+                ContentUnavailableView {
+                    Label("Нет фотографий", systemImage: "photo")
+                } description: {
+                    if !lockedFolders.isEmpty {
+                        Text("Откройте подключённые папки в настройках.")
+                    }
+                }
             } else {
                 ScrollView {
+                    if !lockedFolders.isEmpty {
+                        Text("Нужно открыть папки: \(lockedFolders.joined(separator: ", "))")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .padding()
+                    }
                     LazyVGrid(columns: columns, spacing: 2) {
                         ForEach(filteredFiles) { media in
                             if selecting {
@@ -368,7 +381,7 @@ struct CloudLibraryView: View {
                 .background(.regularMaterial)
             }
         }
-        .task(id: connection.isConnected) { await load() }
+        .task(id: "\(connection.isConnected):\(connection.linkedRevision)") { await load() }
     }
 
     private var filteredFiles: [CloudMedia] {
@@ -405,10 +418,19 @@ struct CloudLibraryView: View {
         do {
             async let photos = connection.files(kind: "photo")
             async let videos = connection.files(kind: "video")
-            let (photoFiles, videoFiles) = try await (photos, videos)
-            files = (photoFiles.map { CloudMedia(file: $0, isVideo: false) }
+            async let links = connection.linkedFolders()
+            let (photoFiles, videoFiles, folders) = try await (photos, videos, links)
+            var all = (photoFiles.map { CloudMedia(file: $0, isVideo: false) }
                 + videoFiles.map { CloudMedia(file: $0, isVideo: true) })
-                .sorted { $0.file.modifiedAtMs > $1.file.modifiedAtMs }
+            lockedFolders = folders.filter { !$0.isUnlocked }.map(\.name)
+            for folder in folders where folder.isUnlocked {
+                async let linkedPhotos = connection.linkedFiles(folder: folder.name, kind: "photo")
+                async let linkedVideos = connection.linkedFiles(folder: folder.name, kind: "video")
+                let (folderPhotos, folderVideos) = try await (linkedPhotos, linkedVideos)
+                all += folderPhotos.map { CloudMedia(file: $0, isVideo: false) }
+                all += folderVideos.map { CloudMedia(file: $0, isVideo: true) }
+            }
+            files = all.sorted { $0.file.modifiedAtMs > $1.file.modifiedAtMs }
             error = nil
         } catch {
             self.error = error.localizedDescription
