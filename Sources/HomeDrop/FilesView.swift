@@ -6,6 +6,7 @@ struct FilesView: View {
     let space: StorageSpace
     @Environment(CloudConnection.self) private var connection
     @State private var files: [CloudFile] = []
+    @State private var folders: [String] = []
     @State private var error: String?
     @State private var loading = false
     @State private var choosingFile = false
@@ -42,10 +43,8 @@ struct FilesView: View {
                 } description: {
                     Text(error)
                 }
-            } else if files.isEmpty {
-                ContentUnavailableView("Нет файлов", systemImage: "folder")
             } else {
-                CloudFilesList(files: files, path: "")
+                CloudFilesList(files: files, folders: folders, path: "")
                     .refreshable { await load() }
             }
         }
@@ -85,7 +84,9 @@ struct FilesView: View {
         loading = true
         defer { loading = false }
         do {
-            files = try await connection.files(kind: "file")
+            async let loadedFiles = connection.files(kind: "file")
+            async let loadedFolders = connection.folders()
+            (files, folders) = try await (loadedFiles, loadedFolders)
             error = nil
         } catch {
             self.error = error.localizedDescription
@@ -166,16 +167,24 @@ struct OfflineFilesView: View {
 
 struct CloudFilesList: View {
     let files: [CloudFile]
+    let folders: [String]
     let path: String
+    @Environment(CloudConnection.self) private var connection
     @State private var search = ""
+    @State private var creating = false
+    @State private var folderName = ""
+    @State private var error: String?
 
-    private var folders: [String] {
+    private var childFolders: [String] {
         let prefix = path.isEmpty ? "" : "\(path)/"
-        let names = files.compactMap { file -> String? in
-            guard file.name.hasPrefix(prefix) else { return nil }
-            let remainder = String(file.name.dropFirst(prefix.count))
-            guard let slash = remainder.firstIndex(of: "/") else { return nil }
-            return String(remainder[..<slash])
+        let names = folders.compactMap { folder -> String? in
+            guard folder.hasPrefix(prefix) else { return nil }
+            let remainder = String(folder.dropFirst(prefix.count))
+            guard !remainder.isEmpty else { return nil }
+            guard let first = remainder.split(separator: "/", maxSplits: 1).first else {
+                return nil
+            }
+            return String(first)
         }
         return Array(Set(names)).sorted().filter {
             search.isEmpty || $0.localizedCaseInsensitiveContains(search)
@@ -194,15 +203,37 @@ struct CloudFilesList: View {
 
     var body: some View {
         List {
-            ForEach(folders, id: \.self) { folder in
+            if let error { Text(error).foregroundStyle(.red) }
+            if childFolders.isEmpty && children.isEmpty {
+                ContentUnavailableView("Папка пуста", systemImage: "folder")
+            }
+            ForEach(childFolders, id: \.self) { folder in
                 NavigationLink {
-                    CloudFilesList(files: files, path: path.isEmpty ? folder : "\(path)/\(folder)")
+                    CloudFilesList(
+                        files: files, folders: folders,
+                        path: path.isEmpty ? folder : "\(path)/\(folder)"
+                    )
                         .navigationTitle(folder)
                 } label: { Label(folder, systemImage: "folder.fill") }
             }
             ForEach(children) { file in CloudFileRow(file: file) }
         }
         .searchable(text: $search, prompt: "Поиск в папке")
+        .toolbar { Button("Создать папку", systemImage: "folder.badge.plus") { creating = true } }
+        .alert("Новая папка", isPresented: $creating) {
+            TextField("Название", text: $folderName)
+            Button("Создать") { Task { await createFolder() } }
+            Button("Отмена", role: .cancel) {}
+        }
+    }
+
+    private func createFolder() async {
+        let target = path.isEmpty ? folderName : "\(path)/\(folderName)"
+        do {
+            try await connection.createFolder(path: target)
+            folderName = ""
+            error = nil
+        } catch { self.error = error.localizedDescription }
     }
 }
 
@@ -214,6 +245,8 @@ struct CloudFileRow: View {
     @State private var error: String?
     @State private var loading = false
     @State private var confirmingDelete = false
+    @State private var copying = false
+    @State private var copyPath = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -234,10 +267,24 @@ struct CloudFileRow: View {
         }
         .quickLookPreview($preview)
         .contextMenu {
+            Button("Копировать") {
+                copyPath = file.name
+                copying = true
+            }
             Button("Переместить в недавно удалённые", role: .destructive) {
                 confirmingDelete = true
             }
         }
+        .alert("Копировать файл", isPresented: $copying) {
+            TextField("Путь новой копии", text: $copyPath)
+            Button("Копировать") {
+                Task {
+                    do { try await connection.copyFile(source: file.name, destination: copyPath) }
+                    catch { self.error = error.localizedDescription }
+                }
+            }
+            Button("Отмена", role: .cancel) {}
+        } message: { Text("Укажите имя или путь внутри раздела файлов NAS.") }
         .alert("Переместить файл в недавно удалённые?", isPresented: $confirmingDelete) {
             Button("Переместить", role: .destructive) {
                 Task {

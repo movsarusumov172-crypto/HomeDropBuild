@@ -39,6 +39,11 @@ private final class FakeServer: URLProtocol {
             } else {
                 responseBody = #"{"items":[{"kind":"photo","name":"a.jpg"}]}"#
             }
+        case "/api/folders":
+            if request.httpMethod == "GET" { responseBody = #"{"folders":["Документы"]}"# }
+            else { responseBody = #"{"ok":true}"# }
+        case "/api/files/copy":
+            responseBody = #"{"ok":true}"#
         default:
             responseBody = "{}"
         }
@@ -143,5 +148,19 @@ final class CloudConnectionAPITests: XCTestCase {
         let after = try await connection.toggleFavorite(file, isVideo: false)
         XCTAssertTrue(before.isEmpty)
         XCTAssertEqual(after.first?.name, "a.jpg")
+    }
+
+    func testFolderCreationAndCopyUseAPI() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FakeServer.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let connection = CloudConnection(session: session, uploadSession: session)
+        connection.address = "http://example.test:8090"
+        let folders = try await connection.folders()
+        try await connection.createFolder(path: "Документы")
+        try await connection.copyFile(source: "a.txt", destination: "Документы/b.txt")
+        XCTAssertEqual(folders, ["Документы"])
+        XCTAssertEqual(connection.mediaRevision, 2)
     }
 }

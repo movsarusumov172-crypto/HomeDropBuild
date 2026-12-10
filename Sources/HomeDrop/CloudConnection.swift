@@ -81,6 +81,19 @@ private struct CloudFiles: Decodable {
     let files: [CloudFile]
 }
 
+private struct FolderList: Decodable {
+    let folders: [String]
+}
+
+private struct CreateFolderOperation: Encodable {
+    let path: String
+}
+
+private struct CopyFileOperation: Encodable {
+    let source: String
+    let destination: String
+}
+
 struct UploadedFile: Codable, Hashable {
     let kind: String
     let name: String
@@ -216,6 +229,27 @@ final class CloudConnection {
     func files(kind: String) async throws -> [CloudFile] {
         let response: CloudFiles = try await request(path: "/api/files?kind=\(kind)")
         return response.files
+    }
+
+    func folders() async throws -> [String] {
+        let response: FolderList = try await request(path: "/api/folders")
+        return response.folders
+    }
+
+    func createFolder(path: String) async throws {
+        let body = try JSONEncoder().encode(CreateFolderOperation(path: path))
+        let response: OperationResult = try await request(path: "/api/folders", body: body)
+        guard response.ok else { throw ConnectionError.server("Не удалось создать папку") }
+        mediaRevision += 1
+    }
+
+    func copyFile(source: String, destination: String) async throws {
+        let body = try JSONEncoder().encode(
+            CopyFileOperation(source: source, destination: destination)
+        )
+        let response: OperationResult = try await request(path: "/api/files/copy", body: body)
+        guard response.ok else { throw ConnectionError.server("Не удалось скопировать файл") }
+        mediaRevision += 1
     }
 
     func albums() async throws -> [CloudAlbum] {
