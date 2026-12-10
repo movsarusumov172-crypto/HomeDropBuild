@@ -126,6 +126,7 @@ enum ConnectionError: LocalizedError {
 @MainActor
 @Observable
 final class CloudConnection {
+    let transfers = TransferHistory()
     private let session: URLSession
     private let uploadSession: URLSession
 
@@ -347,6 +348,17 @@ final class CloudConnection {
     }
 
     func saveToPhotoLibrary(_ file: CloudFile, isVideo: Bool) async throws {
+        let transfer = transfers.start(name: file.name, direction: "NAS → Телефон")
+        do {
+            try await importToPhotoLibrary(file, isVideo: isVideo)
+            transfers.finish(transfer)
+        } catch {
+            transfers.finish(transfer, error: error)
+            throw error
+        }
+    }
+
+    private func importToPhotoLibrary(_ file: CloudFile, isVideo: Bool) async throws {
         guard let url = mediaURL(for: file) else { throw ConnectionError.invalidAddress }
         let permission = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard permission == .authorized || permission == .limited else {
@@ -389,6 +401,18 @@ final class CloudConnection {
     }
 
     func downloadFile(_ file: CloudFile) async throws -> URL {
+        let transfer = transfers.start(name: file.name, direction: "NAS → Телефон")
+        do {
+            let url = try await downloadToOffline(file)
+            transfers.finish(transfer)
+            return url
+        } catch {
+            transfers.finish(transfer, error: error)
+            throw error
+        }
+    }
+
+    private func downloadToOffline(_ file: CloudFile) async throws -> URL {
         guard let url = mediaURL(for: file) else { throw ConnectionError.invalidAddress }
         let destination = try offlineURL(for: file)
         let (download, response) = try await session.download(from: url)
@@ -457,6 +481,23 @@ final class CloudConnection {
     }
 
     private func sendFile(
+        at url: URL, baseURL: URL, encodedName: String, contentType: String, modifiedAt: Date?
+    ) async throws -> UploadedFile {
+        let transfer = transfers.start(name: url.lastPathComponent, direction: "Телефон → NAS")
+        do {
+            let saved = try await performUpload(
+                at: url, baseURL: baseURL, encodedName: encodedName,
+                contentType: contentType, modifiedAt: modifiedAt
+            )
+            transfers.finish(transfer)
+            return saved
+        } catch {
+            transfers.finish(transfer, error: error)
+            throw error
+        }
+    }
+
+    private func performUpload(
         at url: URL, baseURL: URL, encodedName: String, contentType: String, modifiedAt: Date?
     ) async throws -> UploadedFile {
         var upload = URLRequest(url: baseURL.appendingPathComponent("api/upload"))

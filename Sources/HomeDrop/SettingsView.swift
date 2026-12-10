@@ -125,6 +125,9 @@ struct SettingsView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
+            Section("Передачи") {
+                NavigationLink("История передач") { TransferHistoryView() }
+            }
             Section("О приложении") {
                 LabeledContent("Приложение", value: "HomeDrop")
             }

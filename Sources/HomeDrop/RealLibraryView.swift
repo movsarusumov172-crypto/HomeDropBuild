@@ -25,6 +25,8 @@ struct PhoneLibraryView: View {
     @State private var selected = Set<String>()
     @State private var transferring = false
     @State private var message: String?
+    @State private var search = ""
+    @State private var searchMatches: Set<String>?
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 3)
 
     var body: some View {
@@ -32,7 +34,7 @@ struct PhoneLibraryView: View {
             if authorization == .authorized || authorization == .limited {
                 ScrollView {
                     LazyVGrid(columns: columns, spacing: 2) {
-                        ForEach(assets, id: \.localIdentifier) { asset in
+                        ForEach(filteredAssets, id: \.localIdentifier) { asset in
                             if selecting {
                                 Button {
                                     toggle(asset.localIdentifier)
@@ -61,6 +63,8 @@ struct PhoneLibraryView: View {
                 .overlay {
                     if assets.isEmpty {
                         ContentUnavailableView("Медиатека пуста", systemImage: "photo")
+                    } else if filteredAssets.isEmpty && !search.isEmpty {
+                        ContentUnavailableView.search(text: search)
                     }
                 }
             } else {
@@ -71,6 +75,7 @@ struct PhoneLibraryView: View {
                 }
             }
         }
+        .searchable(text: $search, prompt: "Имя файла")
         .toolbar {
             Button(selecting ? "Готово" : "Выбрать") {
                 selecting.toggle()
@@ -103,6 +108,30 @@ struct PhoneLibraryView: View {
             result.enumerateObjects { asset, _, _ in loaded.append(asset) }
             assets = loaded
         }
+        .task(id: "\(search):\(assets.count)") { await searchAssets() }
+    }
+
+    private var filteredAssets: [PHAsset] {
+        guard let searchMatches else { return assets }
+        return assets.filter { searchMatches.contains($0.localIdentifier) }
+    }
+
+    private func searchAssets() async {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { searchMatches = nil; return }
+        var matches = Set<String>()
+        for (index, asset) in assets.enumerated() {
+            guard !Task.isCancelled else { return }
+            let resources = PHAssetResource.assetResources(for: asset)
+            if resources.contains(where: {
+                $0.originalFilename.localizedCaseInsensitiveContains(query)
+            }) {
+                matches.insert(asset.localIdentifier)
+            }
+            if index.isMultiple(of: 100) { await Task.yield() }
+        }
+        guard !Task.isCancelled else { return }
+        searchMatches = matches
     }
 
     private func toggle(_ id: String) {
@@ -208,6 +237,7 @@ struct PhonePhotoView: View {
     @State private var confirmingDelete = false
     @State private var favorite = false
     @State private var favoriteChanging = false
+    @State private var showingInfo = false
 
     var body: some View {
         VStack {
@@ -246,6 +276,7 @@ struct PhonePhotoView: View {
         .navigationTitle("На телефоне")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            Button("Информация", systemImage: "info.circle") { showingInfo = true }
             Button(favorite ? "Убрать из избранного" : "В избранное",
                    systemImage: favorite ? "heart.fill" : "heart") {
                 Task { await toggleFavorite() }
@@ -254,6 +285,10 @@ struct PhonePhotoView: View {
             Button("Удалить с телефона", systemImage: "trash", role: .destructive) {
                 confirmingDelete = true
             }
+        }
+        .sheet(isPresented: $showingInfo) {
+            PhoneMediaInfoView(asset: asset)
+                .presentationDetents([.medium, .large])
         }
         .alert("Удалить материал с телефона?", isPresented: $confirmingDelete) {
             Button("Удалить", role: .destructive) {
@@ -591,6 +626,7 @@ struct CloudPhotoView: View {
     @State private var confirmingDelete = false
     @State private var favorite = false
     @State private var favoriteChanging = false
+    @State private var showingInfo = false
 
     var body: some View {
         VStack {
@@ -638,6 +674,7 @@ struct CloudPhotoView: View {
         .navigationTitle("NAS")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            Button("Информация", systemImage: "info.circle") { showingInfo = true }
             if media.file.url.hasPrefix("/media/") {
                 Button(favorite ? "Убрать из избранного" : "В избранное",
                        systemImage: favorite ? "heart.fill" : "heart") {
@@ -648,6 +685,10 @@ struct CloudPhotoView: View {
                     confirmingDelete = true
                 }
             }
+        }
+        .sheet(isPresented: $showingInfo) {
+            CloudMediaInfoView(media: media)
+                .presentationDetents([.medium, .large])
         }
         .alert("Переместить в недавно удалённые?", isPresented: $confirmingDelete) {
             Button("Переместить", role: .destructive) {
