@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import Photos
 import UniformTypeIdentifiers
 
 struct CloudFile: Decodable, Identifiable {
@@ -35,6 +36,13 @@ enum ConnectionError: LocalizedError {
 @MainActor
 @Observable
 final class CloudConnection {
+    private let uploadSession: URLSession = {
+        let configuration = URLSessionConfiguration.default
+        configuration.allowsCellularAccess = false
+        configuration.allowsExpensiveNetworkAccess = false
+        configuration.allowsConstrainedNetworkAccess = false
+        return URLSession(configuration: configuration)
+    }()
     var address = UserDefaults.standard.string(forKey: "serverAddress")
         ?? "http://192.168.0.57:8090" {
         didSet {
@@ -67,6 +75,7 @@ final class CloudConnection {
             guard !device.isLocked || device.isUnlocked else {
                 throw ConnectionError.server("Папка защищена паролем. Разблокируйте её в настройках.")
             }
+            deviceName = device.name
             isConnected = true
             errorMessage = nil
             UserDefaults.standard.set(address, forKey: "serverAddress")
@@ -109,7 +118,26 @@ final class CloudConnection {
         return URL(string: file.url, relativeTo: baseURL)?.absoluteURL
     }
 
-    func uploadFile(at url: URL) async throws -> Bool {
+    func saveToPhotoLibrary(_ file: CloudFile, isVideo: Bool) async throws {
+        guard let url = mediaURL(for: file) else { throw ConnectionError.invalidAddress }
+        let permission = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard permission == .authorized || permission == .limited else {
+            throw ConnectionError.server("Нет разрешения на сохранение в медиатеку")
+        }
+        let (download, response) = try await URLSession.shared.download(from: url)
+        try validate(response, data: Data())
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let destination = directory.appendingPathComponent((file.name as NSString).lastPathComponent)
+        try FileManager.default.moveItem(at: download, to: destination)
+        try await PHPhotoLibrary.shared().performChanges {
+            let creation = PHAssetCreationRequest.forAsset()
+            creation.addResource(with: isVideo ? .video : .photo, fileURL: destination, options: nil)
+        }
+    }
+
+    func uploadFile(at url: URL, checkForDuplicate: Bool = true) async throws -> Bool {
         guard let baseURL else { throw ConnectionError.invalidAddress }
         let values = try url.resourceValues(
             forKeys: [.fileSizeKey, .contentTypeKey, .contentModificationDateKey]
@@ -130,16 +158,12 @@ final class CloudConnection {
             try? handle.close()
             throw error
         }
-        var check = URLRequest(url: baseURL.appendingPathComponent("api/upload/check"))
-        check.httpMethod = "POST"
-        check.setValue(encodedName, forHTTPHeaderField: "X-File-Name")
-        check.setValue(String(size), forHTTPHeaderField: "X-File-Size")
-        check.setValue(contentType, forHTTPHeaderField: "Content-Type")
-        check.httpBody = head
-        let (checkData, checkResponse) = try await URLSession.shared.data(for: check)
-        try validate(checkResponse, data: checkData)
-        let result = try JSONDecoder().decode(UploadCheck.self, from: checkData)
-        if result.exists { return false }
+        if checkForDuplicate {
+            let exists = try await alreadyUploaded(
+                baseURL: baseURL, name: encodedName, size: size, contentType: contentType, head: head
+            )
+            if exists { return false }
+        }
 
         var upload = URLRequest(url: baseURL.appendingPathComponent("api/upload"))
         upload.httpMethod = "POST"
@@ -149,9 +173,23 @@ final class CloudConnection {
             upload.setValue(String(Int64(date.timeIntervalSince1970 * 1000)),
                             forHTTPHeaderField: "X-File-Modified")
         }
-        let (data, response) = try await URLSession.shared.upload(for: upload, fromFile: url)
+        let (data, response) = try await uploadSession.upload(for: upload, fromFile: url)
         try validate(response, data: data)
         return true
+    }
+
+    private func alreadyUploaded(
+        baseURL: URL, name: String, size: Int, contentType: String, head: Data
+    ) async throws -> Bool {
+        var check = URLRequest(url: baseURL.appendingPathComponent("api/upload/check"))
+        check.httpMethod = "POST"
+        check.setValue(name, forHTTPHeaderField: "X-File-Name")
+        check.setValue(String(size), forHTTPHeaderField: "X-File-Size")
+        check.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        check.httpBody = head
+        let (checkData, checkResponse) = try await uploadSession.data(for: check)
+        try validate(checkResponse, data: checkData)
+        return try JSONDecoder().decode(UploadCheck.self, from: checkData).exists
     }
 
     private func validate(_ response: URLResponse, data: Data) throws {

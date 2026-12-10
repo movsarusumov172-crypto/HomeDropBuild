@@ -6,8 +6,18 @@
     <string>HomeDrop</string>
     <key>NSPhotoLibraryUsageDescription</key>
     <string>HomeDrop показывает фотографии и видео с вашего телефона.</string>
+    <key>NSPhotoLibraryAddUsageDescription</key>
+    <string>HomeDrop сохраняет материалы с NAS в медиатеку телефона.</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>HomeDrop подключается к вашему хранилищу в домашней сети.</string>
+    <key>BGTaskSchedulerPermittedIdentifiers</key>
+    <array>
+        <string>com.homedrop.personal.backup</string>
+    </array>
+    <key>UIBackgroundModes</key>
+    <array>
+        <string>processing</string>
+    </array>
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsLocalNetworking</key>

@@ -100,7 +100,10 @@ struct PhoneThumbnail: View {
 
 struct PhonePhotoView: View {
     let asset: PHAsset
+    @Environment(MediaBackup.self) private var backup
     @State private var player: AVPlayer?
+    @State private var transferMessage: String?
+    @State private var transferring = false
 
     var body: some View {
         VStack {
@@ -120,6 +123,20 @@ struct PhonePhotoView: View {
                 Text(date, format: .dateTime.day().month().year())
                     .foregroundStyle(.secondary)
             }
+            Button("Отправить на NAS") {
+                transferring = true
+                Task {
+                    do {
+                        try await backup.upload(asset: asset)
+                        transferMessage = "Материал отправлен на NAS."
+                    } catch {
+                        transferMessage = "Не удалось отправить: \(error.localizedDescription)"
+                    }
+                    transferring = false
+                }
+            }
+            .disabled(transferring)
+            if let transferMessage { Text(transferMessage).font(.footnote) }
         }
         .navigationTitle("На телефоне")
         .navigationBarTitleDisplayMode(.inline)
@@ -139,7 +156,7 @@ struct PhonePhotoView: View {
 
 struct CloudLibraryView: View {
     @Environment(CloudConnection.self) private var connection
-    @State private var files: [CloudFile] = []
+    @State private var files: [CloudMedia] = []
     @State private var error: String?
     @State private var loading = false
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 3)
@@ -159,11 +176,11 @@ struct CloudLibraryView: View {
             } else {
                 ScrollView {
                     LazyVGrid(columns: columns, spacing: 2) {
-                        ForEach(files) { file in
+                        ForEach(files) { media in
                             NavigationLink {
-                                CloudPhotoView(file: file)
+                                CloudPhotoView(media: media)
                             } label: {
-                                CloudThumbnail(file: file)
+                                CloudThumbnail(media: media)
                             }
                             .buttonStyle(.plain)
                         }
@@ -184,7 +201,12 @@ struct CloudLibraryView: View {
         loading = true
         defer { loading = false }
         do {
-            files = try await connection.files(kind: "photo")
+            async let photos = connection.files(kind: "photo")
+            async let videos = connection.files(kind: "video")
+            let (photoFiles, videoFiles) = try await (photos, videos)
+            files = (photoFiles.map { CloudMedia(file: $0, isVideo: false) }
+                + videoFiles.map { CloudMedia(file: $0, isVideo: true) })
+                .sorted { $0.file.modifiedAtMs > $1.file.modifiedAtMs }
             error = nil
         } catch {
             self.error = error.localizedDescription
@@ -192,33 +214,76 @@ struct CloudLibraryView: View {
     }
 }
 
+struct CloudMedia: Identifiable {
+    let file: CloudFile
+    let isVideo: Bool
+    var id: String { file.id }
+}
+
 struct CloudThumbnail: View {
     @Environment(CloudConnection.self) private var connection
-    let file: CloudFile
+    let media: CloudMedia
 
     var body: some View {
-        AsyncImage(url: connection.mediaURL(for: file)) { image in
-            image.resizable().scaledToFill()
-        } placeholder: {
-            Rectangle().fill(.quaternary)
+        Group {
+            if media.isVideo {
+                ZStack {
+                    Rectangle().fill(.quaternary)
+                    Image(systemName: "play.rectangle.fill").font(.largeTitle)
+                }
+            } else {
+                AsyncImage(url: connection.mediaURL(for: media.file)) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Rectangle().fill(.quaternary)
+                }
+            }
         }
         .aspectRatio(1, contentMode: .fit)
         .clipped()
-        .accessibilityLabel(file.name)
+        .accessibilityLabel(media.file.name)
     }
 }
 
 struct CloudPhotoView: View {
-    let file: CloudFile
+    let media: CloudMedia
+    @Environment(CloudConnection.self) private var connection
+    @State private var player: AVPlayer?
+    @State private var saving = false
+    @State private var message: String?
 
     var body: some View {
         VStack {
             Spacer()
-            CloudThumbnail(file: file)
+            if media.isVideo, let player {
+                VideoPlayer(player: player).aspectRatio(1, contentMode: .fit)
+            } else {
+                CloudThumbnail(media: media)
+            }
             Spacer()
-            Text(file.name).font(.footnote).foregroundStyle(.secondary)
+            Text(media.file.name).font(.footnote).foregroundStyle(.secondary)
+            Button("Сохранить на телефон") {
+                saving = true
+                Task {
+                    do {
+                        try await connection.saveToPhotoLibrary(media.file, isVideo: media.isVideo)
+                        message = "Сохранено в медиатеку."
+                    } catch {
+                        message = "Не удалось сохранить: \(error.localizedDescription)"
+                    }
+                    saving = false
+                }
+            }
+            .disabled(saving)
+            if let message { Text(message).font(.footnote) }
         }
         .navigationTitle("NAS")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            if media.isVideo, let url = connection.mediaURL(for: media.file) {
+                player = AVPlayer(url: url)
+            }
+        }
+        .onDisappear { player?.pause() }
     }
 }
