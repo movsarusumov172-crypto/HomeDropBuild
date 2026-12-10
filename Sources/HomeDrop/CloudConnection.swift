@@ -36,13 +36,21 @@ enum ConnectionError: LocalizedError {
 @MainActor
 @Observable
 final class CloudConnection {
-    private let uploadSession: URLSession = {
+    private let session: URLSession
+    private let uploadSession: URLSession
+
+    init(session: URLSession = .shared, uploadSession: URLSession? = nil) {
+        self.session = session
+        if let uploadSession {
+            self.uploadSession = uploadSession
+            return
+        }
         let configuration = URLSessionConfiguration.default
         configuration.allowsCellularAccess = false
         configuration.allowsExpensiveNetworkAccess = false
         configuration.allowsConstrainedNetworkAccess = false
-        return URLSession(configuration: configuration)
-    }()
+        self.uploadSession = URLSession(configuration: configuration)
+    }
     var address = UserDefaults.standard.string(forKey: "serverAddress")
         ?? "http://192.168.0.57:8090" {
         didSet {
@@ -73,7 +81,9 @@ final class CloudConnection {
         do {
             let device: CurrentDevice = try await request(path: "/api/me")
             guard !device.isLocked || device.isUnlocked else {
-                throw ConnectionError.server("Папка защищена паролем. Разблокируйте её в настройках.")
+                throw ConnectionError.server(
+                    "Папка защищена паролем. Разблокируйте её в настройках."
+                )
             }
             deviceName = device.name
             isConnected = true
@@ -124,16 +134,20 @@ final class CloudConnection {
         guard permission == .authorized || permission == .limited else {
             throw ConnectionError.server("Нет разрешения на сохранение в медиатеку")
         }
-        let (download, response) = try await URLSession.shared.download(from: url)
+        let (download, response) = try await session.download(from: url)
         try validate(response, data: Data())
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let destination = directory.appendingPathComponent((file.name as NSString).lastPathComponent)
+        defer { removeTemporaryDirectory(directory) }
+        let destination = directory
+            .appendingPathComponent((file.name as NSString).lastPathComponent)
         try FileManager.default.moveItem(at: download, to: destination)
         try await PHPhotoLibrary.shared().performChanges {
             let creation = PHAssetCreationRequest.forAsset()
-            creation.addResource(with: isVideo ? .video : .photo, fileURL: destination, options: nil)
+            creation.addResource(
+                with: isVideo ? .video : .photo, fileURL: destination, options: nil
+            )
         }
     }
 
@@ -155,12 +169,17 @@ final class CloudConnection {
             head = try handle.read(upToCount: 64 * 1024) ?? Data()
             try handle.close()
         } catch {
-            try? handle.close()
+            do {
+                try handle.close()
+            } catch {
+                NSLog("Не удалось закрыть файл после ошибки чтения: %@", error.localizedDescription)
+            }
             throw error
         }
         if checkForDuplicate {
             let exists = try await alreadyUploaded(
-                baseURL: baseURL, name: encodedName, size: size, contentType: contentType, head: head
+                baseURL: baseURL, name: encodedName, size: size,
+                contentType: contentType, head: head
             )
             if exists { return false }
         }
@@ -215,7 +234,7 @@ final class CloudConnection {
             request.httpBody = body
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await session.data(for: request)
         try validate(response, data: data)
         return try JSONDecoder().decode(Response.self, from: data)
     }

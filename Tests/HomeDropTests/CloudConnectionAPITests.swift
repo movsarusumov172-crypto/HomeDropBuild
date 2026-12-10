@@ -1,0 +1,61 @@
+import Foundation
+import XCTest
+@testable import HomeDrop
+
+private final class FakeServer: URLProtocol {
+    static var requests: [URLRequest] = []
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        Self.requests.append(request)
+        let path = request.url?.path ?? ""
+        let responseBody: String
+        switch path {
+        case "/api/me":
+            responseBody = #"{"name":"Test iPhone","isLocked":false,"isUnlocked":true}"#
+        case "/api/upload/check":
+            responseBody = #"{"exists":false}"#
+        case "/api/upload":
+            responseBody = #"{"kind":"photo","name":"test.jpg"}"#
+        default:
+            responseBody = "{}"
+        }
+        guard let url = request.url,
+              let response = HTTPURLResponse(
+                url: url, statusCode: 200, httpVersion: nil, headerFields: nil
+              ) else { return }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(responseBody.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
+
+@MainActor
+final class CloudConnectionAPITests: XCTestCase {
+    func testConnectAndUploadUseHomeDropAPI() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FakeServer.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        FakeServer.requests = []
+        let connection = CloudConnection(session: session, uploadSession: session)
+        connection.address = "http://example.test:8090"
+
+        await connection.connect()
+        XCTAssertTrue(connection.isConnected)
+        XCTAssertEqual(connection.deviceName, "Test iPhone")
+
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data("test image".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let uploaded = try await connection.uploadFile(at: file)
+        XCTAssertTrue(uploaded)
+        XCTAssertEqual(FakeServer.requests.map { $0.url?.path }, [
+            "/api/me", "/api/upload/check", "/api/upload"
+        ])
+    }
+}

@@ -135,7 +135,7 @@ struct PhonePhotoView: View {
                     transferring = false
                 }
             }
-            .disabled(transferring)
+            .disabled(transferring || backup.isRunning)
             if let transferMessage { Text(transferMessage).font(.footnote) }
         }
         .navigationTitle("На телефоне")

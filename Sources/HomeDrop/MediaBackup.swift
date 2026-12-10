@@ -15,19 +15,18 @@ final class MediaBackup {
     var status = "Резервное копирование ещё не запускалось"
     var completedCount = 0
     var totalCount = 0
+    var isEnabled: Bool {
+        didSet {
+            defaults.set(isEnabled, forKey: "backupEnabled")
+            if isEnabled { schedule() }
+            else { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.taskIdentifier) }
+        }
+    }
 
     init(connection: CloudConnection, defaults: UserDefaults = .standard) {
         self.connection = connection
         self.defaults = defaults
-    }
-
-    var isEnabled: Bool {
-        get { defaults.bool(forKey: "backupEnabled") }
-        set {
-            defaults.set(newValue, forKey: "backupEnabled")
-            if newValue { schedule() }
-            else { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.taskIdentifier) }
-        }
+        self.isEnabled = defaults.bool(forKey: "backupEnabled")
     }
 
     func schedule() {
@@ -63,14 +62,20 @@ final class MediaBackup {
             }
             let indexKey = "backupIndex:\(connection.address):\(connection.deviceName)"
             var index = defaults.dictionary(forKey: indexKey) as? [String: String] ?? [:]
-            let result = PHAsset.fetchAssets(with: nil)
+            let options = PHFetchOptions()
+            options.predicate = NSPredicate(
+                format: "mediaType == %d OR mediaType == %d",
+                PHAssetMediaType.image.rawValue, PHAssetMediaType.video.rawValue
+            )
+            let result = PHAsset.fetchAssets(with: options)
             totalCount = result.count
             completedCount = 0
             for position in 0..<result.count {
                 try Task.checkCancellation()
                 let asset = result.object(at: position)
-                let version = asset.modificationDate?.timeIntervalSince1970.description ?? "original"
-                if index[asset.localIdentifier] != version {
+                let version = asset.modificationDate?.timeIntervalSince1970.description
+                    ?? "original"
+                if Self.needsBackup(storedVersion: index[asset.localIdentifier], version: version) {
                     try await upload(asset: asset)
                     index[asset.localIdentifier] = version
                     defaults.set(index, forKey: indexKey)
@@ -83,6 +88,10 @@ final class MediaBackup {
         } catch {
             status = "Резервное копирование остановлено: \(error.localizedDescription)"
         }
+    }
+
+    static func needsBackup(storedVersion: String?, version: String) -> Bool {
+        storedVersion != version
     }
 
     private var completionKey: String {
@@ -103,9 +112,10 @@ final class MediaBackup {
     }
 
     private func upload(resource: PHAssetResource, date: Date?) async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { removeTemporaryDirectory(directory) }
         let name = (resource.originalFilename as NSString).lastPathComponent
         guard !name.isEmpty, name != ".", name != ".." else {
             throw ConnectionError.server("Некорректное имя медиаматериала")
@@ -113,9 +123,13 @@ final class MediaBackup {
         let file = directory.appendingPathComponent(name)
         let options = PHAssetResourceRequestOptions()
         options.isNetworkAccessAllowed = true
-        try await PHAssetResourceManager.default().writeData(for: resource, toFile: file, options: options)
+        try await PHAssetResourceManager.default().writeData(
+            for: resource, toFile: file, options: options
+        )
         if let date {
-            try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
+            try FileManager.default.setAttributes(
+                [.modificationDate: date], ofItemAtPath: file.path
+            )
         }
         try Task.checkCancellation()
         _ = try await connection.uploadFile(at: file, checkForDuplicate: false)
