@@ -542,17 +542,49 @@ struct CloudThumbnail: View {
                 if media.isVideo {
                     CloudVideoThumbnail(url: connection.mediaURL(for: media.file), size: size)
                 } else {
-                    AsyncImage(url: connection.mediaURL(for: media.file)) { image in
-                        image.resizable().scaledToFill()
-                            .frame(width: size.width, height: size.height)
-                            .clipped()
-                    } placeholder: {
-                        Rectangle().fill(.quaternary)
-                    }
+                    CloudImageThumbnail(media: media, size: size)
                 }
             }
         }
         .accessibilityLabel(media.file.name)
+    }
+}
+
+struct CloudImageThumbnail: View {
+    @Environment(CloudConnection.self) private var connection
+    let media: CloudMedia
+    let size: CGSize
+    @State private var image: UIImage?
+    @State private var failed = false
+
+    var body: some View {
+        ZStack {
+            Rectangle().fill(.quaternary)
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: size.width, height: size.height)
+                    .clipped()
+            } else if failed {
+                Image(systemName: "photo.badge.exclamationmark")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .task(id: media.id) {
+            image = nil
+            failed = false
+            do {
+                let result = try await connection.thumbnail(for: media.file)
+                guard !Task.isCancelled else { return }
+                image = result
+            } catch {
+                if !Task.isCancelled {
+                    failed = true
+                    NSLog("Не удалось загрузить миниатюру: %@", error.localizedDescription)
+                }
+            }
+        }
     }
 }
 

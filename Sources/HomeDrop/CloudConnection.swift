@@ -1,8 +1,10 @@
 import Foundation
 import CryptoKit
+import ImageIO
 import Observation
 import Photos
 import UniformTypeIdentifiers
+import UIKit
 
 struct CloudFile: Decodable, Identifiable {
     let name: String
@@ -345,6 +347,34 @@ final class CloudConnection {
         guard file.url.hasPrefix("/media/") || file.url.hasPrefix("/linked/") else { return nil }
         guard let baseURL else { return nil }
         return URL(string: file.url, relativeTo: baseURL)?.absoluteURL
+    }
+
+    func thumbnail(for file: CloudFile) async throws -> UIImage {
+        guard let url = mediaURL(for: file) else { throw ConnectionError.invalidAddress }
+        let (download, response) = try await session.download(from: url)
+        defer {
+            do { try FileManager.default.removeItem(at: download) }
+            catch {
+                NSLog("Не удалось удалить временный файл миниатюры: %@", error.localizedDescription)
+            }
+        }
+        try validate(response, data: Data())
+        guard let source = CGImageSourceCreateWithURL(download as CFURL, nil) else {
+            throw ConnectionError.server("Не удалось прочитать изображение")
+        }
+        // ImageIO принимает параметры декодирования в виде CFDictionary.
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 400,
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(
+            source, 0, options as CFDictionary
+        ) else {
+            throw ConnectionError.server("Не удалось создать миниатюру изображения")
+        }
+        return UIImage(cgImage: image)
     }
 
     func saveToPhotoLibrary(_ file: CloudFile, isVideo: Bool) async throws {
