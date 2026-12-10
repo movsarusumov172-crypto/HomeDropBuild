@@ -144,14 +144,14 @@ struct PhoneThumbnail: View {
     @State private var image: UIImage?
 
     var body: some View {
-        GeometryReader { geometry in
+        SquareMediaFrame { size in
             ZStack(alignment: .bottomTrailing) {
                 Rectangle().fill(.quaternary)
                 if let image {
                     Image(uiImage: image)
                         .resizable()
                         .scaledToFill()
-                        .frame(width: geometry.size.width, height: geometry.size.height)
+                        .frame(width: size.width, height: size.height)
                         .clipped()
                 }
                 if asset.mediaType == .video {
@@ -162,8 +162,6 @@ struct PhoneThumbnail: View {
                 }
             }
         }
-        .aspectRatio(1, contentMode: .fit)
-        .clipped()
         .onAppear {
             let options = PHImageRequestOptions()
             options.deliveryMode = .opportunistic
@@ -177,6 +175,20 @@ struct PhoneThumbnail: View {
                 if let result { image = result }
             }
         }
+    }
+}
+
+struct SquareMediaFrame<Content: View>: View {
+    @ViewBuilder let content: (CGSize) -> Content
+
+    var body: some View {
+        GeometryReader { geometry in
+            content(geometry.size)
+                .frame(width: geometry.size.width, height: geometry.size.height)
+                .clipped()
+        }
+        .aspectRatio(1, contentMode: .fit)
+        .clipped()
     }
 }
 
@@ -406,7 +418,7 @@ struct CloudThumbnail: View {
     let media: CloudMedia
 
     var body: some View {
-        GeometryReader { geometry in
+        SquareMediaFrame { size in
             Group {
                 if media.isVideo {
                     ZStack {
@@ -416,7 +428,7 @@ struct CloudThumbnail: View {
                 } else {
                     AsyncImage(url: connection.mediaURL(for: media.file)) { image in
                         image.resizable().scaledToFill()
-                            .frame(width: geometry.size.width, height: geometry.size.height)
+                            .frame(width: size.width, height: size.height)
                             .clipped()
                     } placeholder: {
                         Rectangle().fill(.quaternary)
@@ -424,8 +436,6 @@ struct CloudThumbnail: View {
                 }
             }
         }
-        .aspectRatio(1, contentMode: .fit)
-        .clipped()
         .accessibilityLabel(media.file.name)
     }
 }
