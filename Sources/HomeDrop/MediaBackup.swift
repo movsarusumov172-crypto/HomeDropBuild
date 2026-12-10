@@ -20,6 +20,7 @@ final class MediaBackup {
     var status = "Резервное копирование ещё не запускалось"
     var completedCount = 0
     var totalCount = 0
+    var uploadedCount = 0
     var isEnabled: Bool {
         didSet {
             defaults.set(isEnabled, forKey: "backupEnabled")
@@ -88,6 +89,7 @@ final class MediaBackup {
             let result = PHAsset.fetchAssets(with: options)
             totalCount = result.count
             completedCount = 0
+            uploadedCount = 0
             for position in 0..<result.count {
                 try Task.checkCancellation()
                 let asset = result.object(at: position)
@@ -100,12 +102,13 @@ final class MediaBackup {
                     index[asset.localIdentifier] = BackupRecord(version: version, files: uploaded)
                     try writeIndex(index)
                     stored.formUnion(uploaded)
+                    uploadedCount += 1
                 }
                 completedCount += 1
-                status = "Проверено \(completedCount) из \(totalCount)"
+                status = "Проверено \(completedCount) из \(totalCount), скопировано \(uploadedCount)"
             }
             defaults.set(Date(), forKey: completionKey)
-            status = "Резервное копирование завершено: \(completedCount) материалов"
+            status = "Готово: проверено \(completedCount), скопировано \(uploadedCount)"
             return true
         } catch {
             status = "Резервное копирование остановлено: \(error.localizedDescription)"

@@ -3,10 +3,12 @@ import SwiftUI
 struct CloudAlbumsView: View {
     @Environment(CloudConnection.self) private var connection
     @State private var albums: [CloudAlbum] = []
+    @State private var media: [CloudMedia] = []
     @State private var error: String?
     @State private var showingCreate = false
     @State private var name = ""
     @State private var renaming: CloudAlbum?
+    @State private var deleting: CloudAlbum?
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 14), count: 2)
 
     var body: some View {
@@ -24,10 +26,17 @@ struct CloudAlbumsView: View {
                             CloudAlbumDetailView(album: album)
                         } label: {
                             VStack(alignment: .leading, spacing: 6) {
-                                RoundedRectangle(cornerRadius: 14)
-                                    .fill(.purple.opacity(0.14))
-                                    .aspectRatio(1, contentMode: .fit)
-                                    .overlay { Image(systemName: "photo.stack").font(.largeTitle) }
+                                if let cover = cover(for: album) {
+                                    CloudThumbnail(media: cover)
+                                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                                } else {
+                                    RoundedRectangle(cornerRadius: 14)
+                                        .fill(.purple.opacity(0.14))
+                                        .aspectRatio(1, contentMode: .fit)
+                                        .overlay {
+                                            Image(systemName: "photo.stack").font(.largeTitle)
+                                        }
+                                }
                                 Text(album.name).font(.headline)
                                 Text("\(album.items.count) материалов")
                                     .font(.subheadline).foregroundStyle(.secondary)
@@ -36,9 +45,7 @@ struct CloudAlbumsView: View {
                         .buttonStyle(.plain)
                         .contextMenu {
                             Button("Переименовать") { name = album.name; renaming = album }
-                            Button("Удалить", role: .destructive) {
-                                Task { await change(action: "delete", id: album.id) }
-                            }
+                            Button("Удалить", role: .destructive) { deleting = album }
                         }
                     }
                 }
@@ -65,6 +72,14 @@ struct CloudAlbumsView: View {
             }
             Button("Отмена", role: .cancel) {}
         }
+        .alert("Удалить альбом?", isPresented: Binding(
+            get: { deleting != nil }, set: { if !$0 { deleting = nil } }
+        )) {
+            Button("Удалить", role: .destructive) {
+                if let album = deleting { Task { await change(action: "delete", id: album.id) } }
+            }
+            Button("Отмена", role: .cancel) {}
+        } message: { Text("Фотографии и видео на NAS останутся.") }
         .task(id: connection.isConnected) { await load() }
         .refreshable { await load() }
     }
@@ -74,8 +89,24 @@ struct CloudAlbumsView: View {
             error = "Подключитесь к HomeDrop в настройках."
             return
         }
-        do { albums = try await connection.albums(); error = nil }
+        do {
+            async let albumList = connection.albums()
+            async let photos = connection.files(kind: "photo")
+            async let videos = connection.files(kind: "video")
+            let (loadedAlbums, photoFiles, videoFiles) = try await (albumList, photos, videos)
+            albums = loadedAlbums
+            media = photoFiles.map { CloudMedia(file: $0, isVideo: false) }
+                + videoFiles.map { CloudMedia(file: $0, isVideo: true) }
+            error = nil
+        }
         catch { self.error = error.localizedDescription }
+    }
+
+    private func cover(for album: CloudAlbum) -> CloudMedia? {
+        guard let item = album.items.first else { return nil }
+        return media.first {
+            $0.file.name == item.name && ($0.isVideo ? "video" : "photo") == item.kind
+        }
     }
 
     private func change(action: String, id: String? = nil, name: String? = nil) async {
@@ -106,6 +137,9 @@ struct CloudAlbumDetailView: View {
                     }
                         .buttonStyle(.plain)
                         .contextMenu {
+                            Button("Сделать обложкой") {
+                                Task { await change("cover", media: item) }
+                            }
                             Button("Убрать из альбома", role: .destructive) {
                                 Task { await change("remove", media: item) }
                             }
