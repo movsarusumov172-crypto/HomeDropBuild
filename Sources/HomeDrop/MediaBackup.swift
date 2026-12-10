@@ -47,8 +47,9 @@ final class MediaBackup {
         if Date().timeIntervalSince(last) >= Self.minimumInterval { await run() }
     }
 
-    func run() async {
-        guard !isRunning else { return }
+    @discardableResult
+    func run() async -> Bool {
+        guard !isRunning else { return false }
         isRunning = true
         defer { isRunning = false }
         do {
@@ -85,8 +86,10 @@ final class MediaBackup {
             }
             defaults.set(Date(), forKey: completionKey)
             status = "Резервное копирование завершено: \(completedCount) материалов"
+            return true
         } catch {
             status = "Резервное копирование остановлено: \(error.localizedDescription)"
+            return false
         }
     }
 

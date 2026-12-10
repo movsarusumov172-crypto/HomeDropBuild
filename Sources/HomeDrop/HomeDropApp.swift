@@ -9,8 +9,20 @@ struct HomeDropApp: App {
 
     init() {
         let connection = CloudConnection()
+        let backup = MediaBackup(connection: connection)
         _connection = State(initialValue: connection)
-        _backup = State(initialValue: MediaBackup(connection: connection))
+        _backup = State(initialValue: backup)
+        BGTaskScheduler.shared.register(
+            forTaskWithIdentifier: MediaBackup.taskIdentifier, using: nil
+        ) { task in
+            let work = Task { @MainActor in
+                backup.schedule()
+                var succeeded = true
+                if backup.isEnabled { succeeded = await backup.run() }
+                task.setTaskCompleted(success: succeeded)
+            }
+            task.expirationHandler = { work.cancel() }
+        }
     }
 
     private var colorScheme: ColorScheme? {
@@ -33,10 +45,6 @@ struct HomeDropApp: App {
                     backup.schedule()
                     await backup.runIfDue()
                 }
-        }
-        .backgroundTask(.processing(MediaBackup.taskIdentifier)) {
-            backup.schedule()
-            if backup.isEnabled { await backup.run() }
         }
     }
 }
