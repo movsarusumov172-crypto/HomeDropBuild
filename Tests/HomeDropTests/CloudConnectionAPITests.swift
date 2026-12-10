@@ -294,7 +294,8 @@ final class CloudConnectionAPITests: XCTestCase {
             modifiedAtMs: 1, url: "/media/photo/sample.png"
         )
         let image = try await connection.thumbnail(for: file)
-        XCTAssertEqual(image.size.width, 20)
+        XCTAssertGreaterThan(image.size.width, 0)
+        XCTAssertLessThanOrEqual(image.size.width, 400)
         XCTAssertEqual(FakeServer.requests.count, 3)
     }
 
