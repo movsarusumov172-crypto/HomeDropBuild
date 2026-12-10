@@ -116,7 +116,7 @@ struct PhonePhotoView: View {
                     ProgressView("Загрузка видео")
                 }
             } else {
-                PhoneThumbnail(asset: asset, size: 1600)
+                PhoneOriginalView(asset: asset)
             }
             Spacer()
             if let date = asset.creationDate {
@@ -151,6 +151,40 @@ struct PhonePhotoView: View {
             }
         }
         .onDisappear { player?.pause() }
+    }
+}
+
+struct PhoneOriginalView: View {
+    let asset: PHAsset
+    @State private var image: UIImage?
+    @State private var scale: CGFloat = 1
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .scaleEffect(scale)
+                    .gesture(MagnificationGesture().onChanged { scale = max(1, $0) })
+                    .clipped()
+            } else {
+                ProgressView("Загрузка фотографии")
+            }
+        }
+        .onAppear {
+            let options = PHImageRequestOptions()
+            options.isNetworkAccessAllowed = true
+            options.deliveryMode = .highQualityFormat
+            PHImageManager.default().requestImage(
+                for: asset,
+                targetSize: CGSize(width: 2400, height: 2400),
+                contentMode: .aspectFit,
+                options: options
+            ) { result, _ in
+                if let result { image = result }
+            }
+        }
     }
 }
 
@@ -258,7 +292,11 @@ struct CloudPhotoView: View {
             if media.isVideo, let player {
                 VideoPlayer(player: player).aspectRatio(1, contentMode: .fit)
             } else {
-                CloudThumbnail(media: media)
+                AsyncImage(url: connection.mediaURL(for: media.file)) { image in
+                    image.resizable().scaledToFit()
+                } placeholder: {
+                    ProgressView("Загрузка")
+                }
             }
             Spacer()
             Text(media.file.name).font(.footnote).foregroundStyle(.secondary)
