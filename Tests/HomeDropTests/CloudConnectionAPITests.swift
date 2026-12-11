@@ -22,6 +22,10 @@ private final class FakeServer: URLProtocol {
             responseBody = #"{"folders":[{"name":"Телефон","isLocked":true}]}"#
         case "/api/me":
             responseBody = #"{"name":"Test iPhone","isLocked":false,"isUnlocked":true}"#
+        case "/api/devices":
+            responseBody = #"{"name":"Test iPhone"}"#
+        case "/api/password":
+            responseBody = #"{"isLocked":true}"#
         case "/api/upload/check":
             responseBody = #"{"exists":false}"#
         case "/api/upload":
@@ -88,6 +92,41 @@ private final class FakeServer: URLProtocol {
 
 @MainActor
 final class CloudConnectionAPITests: XCTestCase {
+    func testSwitchingSpaceRefreshesMediaAndLinkedFolders() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FakeServer.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let connection = CloudConnection(session: session, uploadSession: session)
+        connection.address = "http://example.test:8090"
+        await connection.connect()
+
+        let registered = await connection.register(
+            name: "Test iPhone", claimExisting: true, password: ""
+        )
+        XCTAssertTrue(registered)
+        XCTAssertEqual(connection.mediaRevision, 1)
+        XCTAssertEqual(connection.linkedRevision, 1)
+    }
+
+    func testSetsSpacePasswordUsingPut() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FakeServer.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        FakeServer.requests = []
+        let connection = CloudConnection(session: session, uploadSession: session)
+        connection.address = "http://example.test:8090"
+
+        try await connection.setFolderPassword("1234", currentPassword: "")
+        let request = try XCTUnwrap(FakeServer.requests.first { $0.url?.path == "/api/password" })
+        XCTAssertEqual(request.httpMethod, "PUT")
+        let body = try XCTUnwrap(request.httpBody)
+        let fields = try JSONDecoder().decode([String: String].self, from: body)
+        XCTAssertEqual(fields["password"], "1234")
+        XCTAssertTrue(connection.isConnected)
+    }
+
     func testLoadsSpacesForNewDevice() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [FakeServer.self]

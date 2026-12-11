@@ -1076,12 +1076,15 @@ struct CloudLibraryView: View {
                 all += folderPhotos.map { CloudMedia(file: $0, isVideo: false) }
                 all += folderVideos.map { CloudMedia(file: $0, isVideo: true) }
             }
+            try Task.checkCancellation()
             files = all.sorted {
                 if $0.file.modifiedAtMs == $1.file.modifiedAtMs { return $0.id < $1.id }
                 return $0.file.modifiedAtMs < $1.file.modifiedAtMs
             }
             updateSearchResults()
             error = nil
+        } catch is CancellationError {
+            return
         } catch {
             self.error = error.localizedDescription
         }

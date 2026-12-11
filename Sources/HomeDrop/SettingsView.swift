@@ -1,7 +1,9 @@
 import SwiftUI
 
 struct SettingsView: View {
-    private enum Field { case address, deviceName, password }
+    private enum Field {
+        case address, deviceName, password, currentPassword, newPassword, confirmPassword
+    }
 
     @AppStorage("appearance") private var appearance = "system"
     @Environment(CloudConnection.self) private var connection
@@ -18,6 +20,10 @@ struct SettingsView: View {
     @State private var availableFolders: [DeviceFolder] = []
     @State private var selectedFolder = ""
     @State private var folderListError: String?
+    @State private var currentFolderPassword = ""
+    @State private var newFolderPassword = ""
+    @State private var confirmFolderPassword = ""
+    @State private var savingFolderPassword = false
     @FocusState private var focusedField: Field?
 
     var body: some View {
@@ -27,6 +33,9 @@ struct SettingsView: View {
                 LabeledContent(
                     "HomeDrop", value: connection.isConnected ? "Подключён" : "Нет связи"
                 )
+                if connection.isConnected {
+                    LabeledContent("Текущее пространство", value: connection.deviceName)
+                }
                 TextField("Адрес сервера HomeDrop", text: $address)
                     .focused($focusedField, equals: .address)
                     .textInputAutocapitalization(.never)
@@ -48,6 +57,9 @@ struct SettingsView: View {
                                 .tag(folder.name)
                         }
                     }
+                    Text("Фотографии находятся в том пространстве, куда они были скопированы.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                     Button("Войти в пространство") {
                         focusedField = nil
                         connection.address = address
@@ -197,6 +209,28 @@ struct SettingsView: View {
                 NavigationLink("История передач") { TransferHistoryView() }
             }
             Section("Безопасность") {
+                if connection.isConnected {
+                    Text("Пространство: \(connection.deviceName)")
+                    if connection.folderHasPassword {
+                        SecureField("Текущий пароль пространства", text: $currentFolderPassword)
+                            .focused($focusedField, equals: .currentPassword)
+                    }
+                    SecureField("Новый пароль пространства", text: $newFolderPassword)
+                        .focused($focusedField, equals: .newPassword)
+                    SecureField("Повторите новый пароль", text: $confirmFolderPassword)
+                        .focused($focusedField, equals: .confirmPassword)
+                    Text("От 4 до 64 символов. Пароль ограничивает доступ через HomeDrop.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Button(
+                        connection.folderHasPassword ? "Изменить пароль" : "Защитить пространство"
+                    ) {
+                        focusedField = nil
+                        Task { await saveFolderPassword() }
+                    }
+                    .disabled(savingFolderPassword || newFolderPassword.isEmpty)
+                    if let passwordMessage { Text(passwordMessage).font(.footnote) }
+                }
                 Toggle("Блокировка приложения", isOn: Binding(
                     get: { appLock.isEnabled },
                     set: { enabled in
@@ -247,6 +281,42 @@ struct SettingsView: View {
             availableFolders = try await connection.deviceFolders()
             folderListError = nil
         } catch { folderListError = "Не удалось загрузить список: \(error.localizedDescription)" }
+    }
+
+    private func saveFolderPassword() async {
+        guard (4...64).contains(newFolderPassword.utf16.count) else {
+            passwordMessage = "Пароль должен содержать от 4 до 64 символов."
+            return
+        }
+        guard newFolderPassword == confirmFolderPassword else {
+            passwordMessage = "Новые пароли не совпадают."
+            return
+        }
+        savingFolderPassword = true
+        defer { savingFolderPassword = false }
+        do {
+            let newPassword = newFolderPassword
+            try await connection.setFolderPassword(newPassword, currentPassword: currentFolderPassword)
+            currentFolderPassword = ""
+            newFolderPassword = ""
+            confirmFolderPassword = ""
+            passwordMessage = "Пароль пространства установлен."
+            do {
+                if rememberPassword {
+                    try FolderPasswordStore().save(
+                        newPassword, address: connection.address, device: connection.deviceName
+                    )
+                } else {
+                    try FolderPasswordStore().remove(
+                        address: connection.address, device: connection.deviceName
+                    )
+                }
+            } catch {
+                passwordMessage = "Пароль установлен, но связку ключей обновить не удалось: "
+                    + error.localizedDescription
+            }
+            await loadFolders()
+        } catch { passwordMessage = "Не удалось установить пароль: \(error.localizedDescription)" }
     }
 
     private func updatePasswordState() {

@@ -172,6 +172,7 @@ final class CloudConnection {
                 isConnected = false
                 deviceName = ""
                 needsUnlock = false
+                folderHasPassword = false
             }
         }
     }
@@ -179,6 +180,7 @@ final class CloudConnection {
     var errorMessage: String?
     var isConnected = false
     var needsUnlock = false
+    var folderHasPassword = false
     var linkedRevision = 0
     var mediaRevision = 0
 
@@ -206,6 +208,7 @@ final class CloudConnection {
             if address != baseURL.absoluteString { address = baseURL.absoluteString }
             let device: CurrentDevice = try await request(path: "/api/me")
             deviceName = device.name
+            folderHasPassword = device.isLocked
             if device.isLocked && !device.isUnlocked {
                 needsUnlock = true
                 guard let password = try FolderPasswordStore().load(
@@ -240,6 +243,10 @@ final class CloudConnection {
             let body = try JSONEncoder().encode(registration)
             let _: RegisteredDevice = try await request(path: "/api/devices", body: body)
             await connect()
+            if isConnected {
+                mediaRevision += 1
+                linkedRevision += 1
+            }
             return isConnected
         } catch {
             errorMessage = error.localizedDescription
@@ -268,6 +275,22 @@ final class CloudConnection {
     func deviceFolders() async throws -> [DeviceFolder] {
         let response: DeviceFoldersResponse = try await request(path: "/api/device-folders")
         return response.folders
+    }
+
+    func setFolderPassword(_ password: String, currentPassword: String) async throws {
+        let body = try JSONEncoder().encode([
+            "password": password, "currentPassword": currentPassword
+        ])
+        let response: FolderPasswordResponse = try await request(
+            path: "/api/password", body: body, method: "PUT"
+        )
+        guard response.isLocked else {
+            throw ConnectionError.server("Сервер не установил пароль пространства")
+        }
+        await connect()
+        guard isConnected else {
+            throw ConnectionError.server(errorMessage ?? "Не удалось подключиться к пространству")
+        }
     }
 
     func storageInfo() async throws -> CloudStorageInfo {
@@ -726,14 +749,14 @@ final class CloudConnection {
     }
 
     private func request<Response: Decodable>(
-        path: String, body: Data? = nil
+        path: String, body: Data? = nil, method: String = "POST"
     ) async throws -> Response {
         guard let baseURL, let url = URL(string: path, relativeTo: baseURL)?.absoluteURL else {
             throw ConnectionError.invalidAddress
         }
         var request = URLRequest(url: url)
         if let body {
-            request.httpMethod = "POST"
+            request.httpMethod = method
             request.httpBody = body
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
@@ -747,6 +770,10 @@ private struct CurrentDevice: Decodable {
     let name: String
     let isLocked: Bool
     let isUnlocked: Bool
+}
+
+private struct FolderPasswordResponse: Decodable {
+    let isLocked: Bool
 }
 
 private struct RegisteredDevice: Decodable {
