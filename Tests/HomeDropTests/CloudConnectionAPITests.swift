@@ -18,6 +18,8 @@ private final class FakeServer: URLProtocol {
         let path = request.url?.path ?? ""
         let responseBody: String
         switch path {
+        case "/api/device-folders":
+            responseBody = #"{"folders":[{"name":"Телефон","isLocked":true}]}"#
         case "/api/me":
             responseBody = #"{"name":"Test iPhone","isLocked":false,"isUnlocked":true}"#
         case "/api/upload/check":
@@ -86,6 +88,17 @@ private final class FakeServer: URLProtocol {
 
 @MainActor
 final class CloudConnectionAPITests: XCTestCase {
+    func testLoadsSpacesForNewDevice() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FakeServer.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let connection = CloudConnection(session: session, uploadSession: session)
+        connection.address = "http://example.test:8090"
+        let spaces = try await connection.deviceFolders()
+        XCTAssertEqual(spaces.map(\.name), ["Телефон"])
+        XCTAssertEqual(spaces.first?.isLocked, true)
+    }
     func testConnectAndUploadUseHomeDropAPI() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [FakeServer.self]
