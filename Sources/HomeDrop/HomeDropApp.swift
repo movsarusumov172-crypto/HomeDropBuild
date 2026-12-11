@@ -9,6 +9,7 @@ struct HomeDropApp: App {
     @State private var connection: CloudConnection
     @State private var backup: MediaBackup
     @State private var appLock = AppLock()
+    @State private var cloudLibrary = CloudLibrary()
 
     init() {
         BackgroundUploader.shared.restore()
@@ -49,6 +50,7 @@ struct HomeDropApp: App {
             }
                 .environment(connection)
                 .environment(backup)
+                .environment(cloudLibrary)
                 .environment(appLock)
                 .tint(.purple)
                 .preferredColorScheme(colorScheme)

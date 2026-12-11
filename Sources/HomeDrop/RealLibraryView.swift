@@ -725,11 +725,7 @@ struct CloudLibraryView: View {
     @AppStorage("mediaGridColumns") private var columnCount = GalleryGrid.defaultColumns
     @AppStorage("mediaGrouping") private var groupingName = GalleryGrouping.all.rawValue
     @Environment(CloudConnection.self) private var connection
-    @State private var files: [CloudMedia] = []
-    @State private var error: String?
-    @State private var loading = false
-    @State private var loadingMore = false
-    @State private var libraryLoadID = UUID()
+    @Environment(CloudLibrary.self) private var library
     @State private var search = ""
     @State private var searchResults: [CloudMedia] = []
     @State private var sections: [GallerySection<CloudMedia>] = []
@@ -739,7 +735,6 @@ struct CloudLibraryView: View {
     @State private var selected = Set<String>()
     @State private var transferring = false
     @State private var message: String?
-    @State private var lockedFolders: [String] = []
     @State private var share: GalleryShare?
     @State private var shareDirectory: URL?
     @State private var infoMedia: CloudMedia?
@@ -749,6 +744,14 @@ struct CloudLibraryView: View {
     @State private var sharingProgress: String?
     @State private var openedMedia: OpenCloudMedia?
     private var columns: [GridItem] { GalleryGrid.items(columnCount) }
+    private var files: [CloudMedia] {
+        library.scope == CloudLibrary.scope(for: connection) ? library.files : []
+    }
+    private var isCurrentScope: Bool { library.scope == CloudLibrary.scope(for: connection) }
+    private var error: String? { isCurrentScope ? library.error : nil }
+    private var loading: Bool { isCurrentScope ? library.loading : connection.isConnected }
+    private var loadingMore: Bool { isCurrentScope && library.loadingMore }
+    private var lockedFolders: [String] { isCurrentScope ? library.lockedFolders : [] }
 
     private var galleryContent: some View {
         Group {
@@ -798,14 +801,14 @@ struct CloudLibraryView: View {
                     }
                     .scrollTargetLayout()
                 }
-                .scrollPosition(id: $position)
+                .scrollPosition(id: $position, anchor: .bottom)
                 .defaultScrollAnchor(.bottom)
                 .modifier(GalleryDragSelection(
                     enabled: selecting, items: sectionIDs,
                     selected: $selected
                 ))
                 .modifier(GridMagnification(columns: $columnCount, enabled: !selecting))
-                .refreshable { await load() }
+                .refreshable { await library.refresh(connection: connection) }
             }
         }
     }
@@ -815,6 +818,11 @@ struct CloudLibraryView: View {
         .searchable(text: $search, prompt: "Поиск фото и видео")
         .onChange(of: search) { _, _ in updateSearchResults() }
         .onChange(of: groupingName) { _, _ in rebuildSections() }
+        .onChange(of: library.changeVersion) { _, _ in updateSearchResults() }
+        .onChange(of: CloudLibrary.scope(for: connection)) { _, _ in
+            position = nil
+            selected.removeAll()
+        }
         .overlay {
             if let sharingProgress {
                 ProgressView(sharingProgress).padding().background(.regularMaterial)
@@ -880,7 +888,8 @@ struct CloudLibraryView: View {
     var body: some View {
         galleryWithControls
         .task(id: libraryRevision) {
-            await load()
+            library.startIfNeeded(connection: connection)
+            updateSearchResults()
         }
         .navigationDestination(item: $openedMedia) { item in
             CloudPhotoView(media: item.media, items: filteredFiles)
@@ -912,7 +921,8 @@ struct CloudLibraryView: View {
     }
 
     private var libraryRevision: String {
-        "\(connection.isConnected):\(connection.linkedRevision):\(connection.mediaRevision)"
+        "\(connection.address):\(connection.deviceName):\(connection.isConnected):"
+            + "\(connection.linkedRevision):\(connection.mediaRevision)"
     }
 
     private var filteredFiles: [CloudMedia] {
@@ -1062,53 +1072,6 @@ struct CloudLibraryView: View {
         }
     }
 
-    private func load() async {
-        let currentLoadID = UUID()
-        libraryLoadID = currentLoadID
-        guard connection.isConnected else {
-            files = []
-            searchResults = []
-            rebuildSections()
-            error = "Подключите устройство к серверу в настройках."
-            return
-        }
-        loading = true
-        loadingMore = false
-        selected.removeAll()
-        files = []
-        searchResults = []
-        rebuildSections()
-        defer {
-            if libraryLoadID == currentLoadID { loading = false; loadingMore = false }
-        }
-        do {
-            var cursor: String?
-            repeat {
-                let page = try await connection.libraryPage(cursor: cursor)
-                try Task.checkCancellation()
-                guard libraryLoadID == currentLoadID else { return }
-                guard page.files.allSatisfy({ $0.kind == "photo" || $0.kind == "video" }) else {
-                    throw ConnectionError.server("Сервер вернул неизвестный тип медиафайла")
-                }
-                let olderFiles = page.files.reversed().map {
-                    CloudMedia(file: $0.file, isVideo: $0.kind == "video")
-                }
-                files.insert(contentsOf: olderFiles, at: 0)
-                lockedFolders = page.lockedFolders
-                cursor = page.nextCursor
-                loading = false
-                loadingMore = cursor != nil
-                updateSearchResults()
-                error = nil
-                if cursor != nil { try await Task.sleep(nanoseconds: 100_000_000) }
-            } while cursor != nil
-        } catch is CancellationError {
-            return
-        } catch {
-            guard !Task.isCancelled, libraryLoadID == currentLoadID else { return }
-            self.error = error.localizedDescription
-        }
-    }
 }
 
 struct CloudMedia: Identifiable {

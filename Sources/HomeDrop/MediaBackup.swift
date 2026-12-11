@@ -9,11 +9,23 @@ struct BackupRecord: Codable {
     let files: [UploadedFile]
 }
 
+struct BackupPhotoReadError: LocalizedError {
+    let name: String
+    let underlying: NSError
+
+    var errorDescription: String? {
+        "Не удалось получить оригинал «\(name)»: "
+            + "\(underlying.domain) (\(underlying.code)), \(underlying.localizedDescription)"
+    }
+}
+
 @MainActor
 @Observable
 final class MediaBackup {
     static let taskIdentifier = "com.homedrop.personal.backup"
     private static let minimumInterval: TimeInterval = 24 * 60 * 60
+    private static let maximumPhotoReadFailures = 10
+    private static let photoReadAttempts = 2
     private let connection: CloudConnection
     private let defaults: UserDefaults
     private let manualRequestKey = "manualBackupPending"
@@ -74,11 +86,13 @@ final class MediaBackup {
     func run() async -> Bool {
         guard !isRunning else { return false }
         isRunning = true
+        uploadedCount = 0
         backgroundTimeExpired = false
         beginBackgroundTime()
         defer {
             endBackgroundTime()
             isRunning = false
+            if uploadedCount > 0 { connection.mediaRevision += 1 }
             if hasPendingManualBackup { schedule() }
             if backgroundTimeExpired && UIApplication.shared.applicationState == .active {
                 Task { await runIfDue() }
@@ -123,6 +137,8 @@ final class MediaBackup {
             totalCount = result.count
             completedCount = 0
             uploadedCount = 0
+            var failedCount = 0
+            var lastPhotoError: BackupPhotoReadError?
             for position in 0..<result.count {
                 try Task.checkCancellation()
                 if backgroundTimeExpired {
@@ -136,15 +152,28 @@ final class MediaBackup {
                 if Self.needsBackup(
                     record: index[asset.localIdentifier], version: version, stored: stored
                 ) {
-                    let uploaded = try await upload(asset: asset)
-                    index[asset.localIdentifier] = BackupRecord(version: version, files: uploaded)
-                    try writeIndex(index)
-                    stored.formUnion(uploaded)
-                    uploadedCount += 1
+                    do {
+                        let uploaded = try await upload(asset: asset)
+                        index[asset.localIdentifier] = BackupRecord(version: version, files: uploaded)
+                        try writeIndex(index)
+                        stored.formUnion(uploaded)
+                        uploadedCount += 1
+                    } catch let photoError as BackupPhotoReadError {
+                        if backgroundTimeExpired { throw photoError }
+                        failedCount += 1
+                        lastPhotoError = photoError
+                    }
                 }
                 completedCount += 1
                 status = "Проверено \(completedCount) из \(totalCount), "
-                    + "скопировано \(uploadedCount)"
+                    + "скопировано \(uploadedCount), ошибок \(failedCount)"
+                if failedCount >= Self.maximumPhotoReadFailures { break }
+            }
+            if let lastPhotoError {
+                status = "Проверено \(completedCount) из \(totalCount), "
+                    + "скопировано \(uploadedCount), не удалось прочитать \(failedCount). "
+                    + "Они будут проверены снова. \(lastPhotoError.localizedDescription)"
+                return false
             }
             defaults.set(Date(), forKey: completionKey)
             defaults.set(false, forKey: manualRequestKey)
@@ -218,6 +247,7 @@ final class MediaBackup {
         let version = asset.modificationDate?.timeIntervalSince1970.description ?? "original"
         index[asset.localIdentifier] = BackupRecord(version: version, files: files)
         try writeIndex(index)
+        connection.mediaRevision += 1
     }
 
     private func upload(asset: PHAsset) async throws -> [UploadedFile] {
@@ -250,9 +280,15 @@ final class MediaBackup {
         let file = directory.appendingPathComponent(name)
         let options = PHAssetResourceRequestOptions()
         options.isNetworkAccessAllowed = true
-        try await PHAssetResourceManager.default().writeData(
-            for: resource, toFile: file, options: options
-        )
+        try await Self.readPhotoResource(name: name) {
+            try await PHAssetResourceManager.default().writeData(
+                for: resource, toFile: file, options: options
+            )
+        } prepareRetry: {
+            if FileManager.default.fileExists(atPath: file.path) {
+                try FileManager.default.removeItem(at: file)
+            }
+        }
         if let date {
             try FileManager.default.setAttributes(
                 [.modificationDate: date], ofItemAtPath: file.path
@@ -260,5 +296,24 @@ final class MediaBackup {
         }
         try Task.checkCancellation()
         return try await connection.uploadOriginal(at: file)
+    }
+
+    static func readPhotoResource(
+        name: String, operation: () async throws -> Void, prepareRetry: () throws -> Void
+    ) async throws {
+        for attempt in 1...Self.photoReadAttempts {
+            do {
+                try await operation()
+                return
+            } catch {
+                let underlying = error as NSError
+                guard underlying.domain == PHPhotosErrorDomain else { throw error }
+                if attempt == Self.photoReadAttempts {
+                    throw BackupPhotoReadError(name: name, underlying: underlying)
+                }
+                try prepareRetry()
+                try await Task.sleep(nanoseconds: 500_000_000)
+            }
+        }
     }
 }

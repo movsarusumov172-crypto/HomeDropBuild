@@ -27,9 +27,18 @@ private final class FakeServer: URLProtocol {
         case "/api/password":
             responseBody = #"{"isLocked":true}"#
         case "/api/library":
-            responseBody = #"{"files":[{"name":"new.jpg","size":3,"modifiedAtMs":2,"#
-                + #""url":"/media/photo/new.jpg","kind":"photo"}],"#
-                + #""nextCursor":"next-page","lockedFolders":[]}"#
+            let query = request.url.flatMap {
+                URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems
+            }
+            if query?.contains(where: { $0.name == "cursor" }) == true {
+                responseBody = #"{"files":[{"name":"old.jpg","size":3,"modifiedAtMs":1,"#
+                    + #""url":"/media/photo/old.jpg","kind":"photo"}],"#
+                    + #""nextCursor":null,"lockedFolders":[]}"#
+            } else {
+                responseBody = #"{"files":[{"name":"new.jpg","size":3,"modifiedAtMs":2,"#
+                    + #""url":"/media/photo/new.jpg","kind":"photo"}],"#
+                    + #""nextCursor":"next-page","lockedFolders":[]}"#
+            }
         case "/api/upload/check":
             responseBody = #"{"exists":false}"#
         case "/api/upload":
@@ -106,13 +115,38 @@ final class CloudConnectionAPITests: XCTestCase {
         connection.address = "http://example.test:8090"
 
         let page = try await connection.libraryPage(cursor: "next-page")
-        XCTAssertEqual(page.files.first?.file.name, "new.jpg")
+        XCTAssertEqual(page.files.first?.file.name, "old.jpg")
         XCTAssertEqual(page.files.first?.kind, "photo")
-        XCTAssertEqual(page.nextCursor, "next-page")
+        XCTAssertNil(page.nextCursor)
         let query = FakeServer.requests.last?.url.flatMap {
             URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems
         }
         XCTAssertEqual(query?.first { $0.name == "cursor" }?.value, "next-page")
+    }
+
+    func testLibraryKeepsLoadedPagesUntilSpaceChanges() async {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FakeServer.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        FakeServer.requests = []
+        let connection = CloudConnection(session: session, uploadSession: session)
+        connection.address = "http://example.test:8090"
+        connection.deviceName = "First"
+        connection.isConnected = true
+        let library = CloudLibrary()
+
+        await library.refresh(connection: connection)
+        XCTAssertEqual(library.files.map(\.file.name), ["old.jpg", "new.jpg"])
+        XCTAssertEqual(FakeServer.requests.count, 2)
+        library.startIfNeeded(connection: connection)
+        XCTAssertEqual(FakeServer.requests.count, 2)
+        XCTAssertEqual(library.files.count, 2)
+
+        connection.deviceName = "Second"
+        await library.refresh(connection: connection)
+        XCTAssertEqual(FakeServer.requests.count, 4)
+        XCTAssertEqual(library.scope, CloudLibrary.scope(for: connection))
     }
 
     func testSwitchingSpaceRefreshesMediaAndLinkedFolders() async throws {
