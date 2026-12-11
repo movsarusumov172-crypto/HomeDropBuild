@@ -56,6 +56,16 @@ struct LinkedFolder: Decodable, Identifiable {
     var id: String { name }
 }
 
+struct DeviceFolder: Decodable, Identifiable {
+    let name: String
+    let isLocked: Bool
+    var id: String { name }
+}
+
+private struct DeviceFoldersResponse: Decodable {
+    let folders: [DeviceFolder]
+}
+
 private struct LinkedFoldersResponse: Decodable {
     let folders: [LinkedFolder]
 }
@@ -243,6 +253,11 @@ final class CloudConnection {
     func files(kind: String) async throws -> [CloudFile] {
         let response: CloudFiles = try await request(path: "/api/files?kind=\(kind)")
         return response.files
+    }
+
+    func deviceFolders() async throws -> [DeviceFolder] {
+        let response: DeviceFoldersResponse = try await request(path: "/api/device-folders")
+        return response.folders
     }
 
     func storageInfo() async throws -> CloudStorageInfo {

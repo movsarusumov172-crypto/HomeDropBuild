@@ -15,6 +15,9 @@ struct SettingsView: View {
     @State private var passwordMessage: String?
     @State private var storage: CloudStorageInfo?
     @State private var storageError: String?
+    @State private var availableFolders: [DeviceFolder] = []
+    @State private var selectedFolder = ""
+    @State private var folderListError: String?
     @FocusState private var focusedField: Field?
 
     var body: some View {
@@ -40,6 +43,43 @@ struct SettingsView: View {
                 SecureField("Пароль папки, если установлен", text: $password)
                     .focused($focusedField, equals: .password)
                 Toggle("Запомнить пароль для резервного копирования", isOn: $rememberPassword)
+                if !availableFolders.isEmpty {
+                    Picker("Моё пространство", selection: $selectedFolder) {
+                        Text("Выберите пространство").tag("")
+                        ForEach(availableFolders) { folder in
+                            Text(folder.isLocked ? "\(folder.name) — защищено" : folder.name)
+                                .tag(folder.name)
+                        }
+                    }
+                    Button("Войти в пространство") {
+                        focusedField = nil
+                        connection.address = address
+                        let folder = selectedFolder
+                        let enteredPassword = password
+                        let shouldRemember = rememberPassword
+                        Task {
+                            let connected = await connection.register(
+                                name: folder, claimExisting: true, password: enteredPassword
+                            )
+                            if connected && shouldRemember && !enteredPassword.isEmpty {
+                                do {
+                                    try FolderPasswordStore().save(
+                                        enteredPassword, address: connection.address,
+                                        device: connection.deviceName
+                                    )
+                                    passwordMessage = "Пароль сохранён в связке ключей iPhone."
+                                } catch { passwordMessage = error.localizedDescription }
+                            }
+                            password = ""
+                        }
+                    }
+                    .disabled(selectedFolder.isEmpty)
+                }
+                Button("Обновить список пространств") {
+                    connection.address = address
+                    Task { await loadFolders() }
+                }
+                if let folderListError { Text(folderListError).font(.footnote) }
                 if address.lowercased().hasPrefix("http://") {
                     Text("При HTTP пароль и файлы передаются без шифрования в локальной сети.")
                         .font(.footnote)
@@ -197,6 +237,14 @@ struct SettingsView: View {
             } catch { passwordMessage = error.localizedDescription }
         }
         .task(id: connection.isConnected) { await loadStorage() }
+        .task { await loadFolders() }
+    }
+
+    private func loadFolders() async {
+        do {
+            availableFolders = try await connection.deviceFolders()
+            folderListError = nil
+        } catch { folderListError = "Не удалось загрузить список: \(error.localizedDescription)" }
     }
 
     private func updatePasswordState() {
