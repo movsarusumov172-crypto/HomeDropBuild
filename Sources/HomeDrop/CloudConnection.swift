@@ -99,6 +99,24 @@ private struct CloudFiles: Decodable {
     let files: [CloudFile]
 }
 
+struct CloudLibraryItem: Decodable {
+    let name: String
+    let size: Int64
+    let modifiedAtMs: Double
+    let url: String
+    let kind: String
+
+    var file: CloudFile {
+        CloudFile(name: name, size: size, modifiedAtMs: modifiedAtMs, url: url)
+    }
+}
+
+struct CloudLibraryPage: Decodable {
+    let files: [CloudLibraryItem]
+    let nextCursor: String?
+    let lockedFolders: [String]
+}
+
 private struct FolderList: Decodable {
     let folders: [String]
 }
@@ -270,6 +288,14 @@ final class CloudConnection {
     func files(kind: String) async throws -> [CloudFile] {
         let response: CloudFiles = try await request(path: "/api/files?kind=\(kind)")
         return response.files
+    }
+
+    func libraryPage(cursor: String? = nil) async throws -> CloudLibraryPage {
+        var components = URLComponents()
+        components.path = "/api/library"
+        if let cursor { components.queryItems = [URLQueryItem(name: "cursor", value: cursor)] }
+        guard let path = components.string else { throw ConnectionError.invalidAddress }
+        return try await request(path: path)
     }
 
     func deviceFolders() async throws -> [DeviceFolder] {

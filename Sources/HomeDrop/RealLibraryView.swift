@@ -728,6 +728,8 @@ struct CloudLibraryView: View {
     @State private var files: [CloudMedia] = []
     @State private var error: String?
     @State private var loading = false
+    @State private var loadingMore = false
+    @State private var libraryLoadID = UUID()
     @State private var search = ""
     @State private var searchResults: [CloudMedia] = []
     @State private var sections: [GallerySection<CloudMedia>] = []
@@ -762,7 +764,9 @@ struct CloudLibraryView: View {
                 ContentUnavailableView {
                     Label("Нет фотографий", systemImage: "photo")
                 } description: {
-                    if !lockedFolders.isEmpty {
+                    if loadingMore {
+                        Text("Загрузка остальных фотографий продолжается.")
+                    } else if !lockedFolders.isEmpty {
                         Text("Откройте подключённые папки в настройках.")
                     }
                 }
@@ -828,6 +832,7 @@ struct CloudLibraryView: View {
             .disabled(files.isEmpty || transferring)
             if selecting {
                 Button("Выбрать все") { selected.formUnion(filteredFiles.map(\.id)) }
+                    .disabled(loadingMore)
             }
         }
         .safeAreaInset(edge: .bottom) {
@@ -862,6 +867,12 @@ struct CloudLibraryView: View {
                 .padding()
                 .frame(maxWidth: .infinity)
                 .background(.regularMaterial)
+            } else if loadingMore {
+                ProgressView("Загружено: \(files.count). Загружаем более старые материалы…")
+                    .font(.footnote)
+                    .padding(8)
+                    .frame(maxWidth: .infinity)
+                    .background(.regularMaterial)
             }
         }
     }
@@ -1052,6 +1063,8 @@ struct CloudLibraryView: View {
     }
 
     private func load() async {
+        let currentLoadID = UUID()
+        libraryLoadID = currentLoadID
         guard connection.isConnected else {
             files = []
             searchResults = []
@@ -1060,32 +1073,39 @@ struct CloudLibraryView: View {
             return
         }
         loading = true
-        defer { loading = false }
+        loadingMore = false
+        selected.removeAll()
+        files = []
+        searchResults = []
+        rebuildSections()
+        defer {
+            if libraryLoadID == currentLoadID { loading = false; loadingMore = false }
+        }
         do {
-            async let photos = connection.files(kind: "photo")
-            async let videos = connection.files(kind: "video")
-            async let links = connection.linkedFolders()
-            let (photoFiles, videoFiles, folders) = try await (photos, videos, links)
-            var all = (photoFiles.map { CloudMedia(file: $0, isVideo: false) }
-                + videoFiles.map { CloudMedia(file: $0, isVideo: true) })
-            lockedFolders = folders.filter { !$0.isUnlocked }.map(\.name)
-            for folder in folders where folder.isUnlocked {
-                async let linkedPhotos = connection.linkedFiles(folder: folder.name, kind: "photo")
-                async let linkedVideos = connection.linkedFiles(folder: folder.name, kind: "video")
-                let (folderPhotos, folderVideos) = try await (linkedPhotos, linkedVideos)
-                all += folderPhotos.map { CloudMedia(file: $0, isVideo: false) }
-                all += folderVideos.map { CloudMedia(file: $0, isVideo: true) }
-            }
-            try Task.checkCancellation()
-            files = all.sorted {
-                if $0.file.modifiedAtMs == $1.file.modifiedAtMs { return $0.id < $1.id }
-                return $0.file.modifiedAtMs < $1.file.modifiedAtMs
-            }
-            updateSearchResults()
-            error = nil
+            var cursor: String?
+            repeat {
+                let page = try await connection.libraryPage(cursor: cursor)
+                try Task.checkCancellation()
+                guard libraryLoadID == currentLoadID else { return }
+                guard page.files.allSatisfy({ $0.kind == "photo" || $0.kind == "video" }) else {
+                    throw ConnectionError.server("Сервер вернул неизвестный тип медиафайла")
+                }
+                let olderFiles = page.files.reversed().map {
+                    CloudMedia(file: $0.file, isVideo: $0.kind == "video")
+                }
+                files.insert(contentsOf: olderFiles, at: 0)
+                lockedFolders = page.lockedFolders
+                cursor = page.nextCursor
+                loading = false
+                loadingMore = cursor != nil
+                updateSearchResults()
+                error = nil
+                if cursor != nil { try await Task.sleep(nanoseconds: 100_000_000) }
+            } while cursor != nil
         } catch is CancellationError {
             return
         } catch {
+            guard !Task.isCancelled, libraryLoadID == currentLoadID else { return }
             self.error = error.localizedDescription
         }
     }

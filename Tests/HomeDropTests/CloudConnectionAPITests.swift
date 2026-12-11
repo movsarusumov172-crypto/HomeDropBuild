@@ -26,6 +26,10 @@ private final class FakeServer: URLProtocol {
             responseBody = #"{"name":"Test iPhone"}"#
         case "/api/password":
             responseBody = #"{"isLocked":true}"#
+        case "/api/library":
+            responseBody = #"{"files":[{"name":"new.jpg","size":3,"modifiedAtMs":2,"#
+                + #""url":"/media/photo/new.jpg","kind":"photo"}],"#
+                + #""nextCursor":"next-page","lockedFolders":[]}"#
         case "/api/upload/check":
             responseBody = #"{"exists":false}"#
         case "/api/upload":
@@ -92,6 +96,25 @@ private final class FakeServer: URLProtocol {
 
 @MainActor
 final class CloudConnectionAPITests: XCTestCase {
+    func testLoadsLibraryPageAndPassesCursor() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FakeServer.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        FakeServer.requests = []
+        let connection = CloudConnection(session: session, uploadSession: session)
+        connection.address = "http://example.test:8090"
+
+        let page = try await connection.libraryPage(cursor: "next-page")
+        XCTAssertEqual(page.files.first?.file.name, "new.jpg")
+        XCTAssertEqual(page.files.first?.kind, "photo")
+        XCTAssertEqual(page.nextCursor, "next-page")
+        let query = FakeServer.requests.last?.url.flatMap {
+            URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems
+        }
+        XCTAssertEqual(query?.first { $0.name == "cursor" }?.value, "next-page")
+    }
+
     func testSwitchingSpaceRefreshesMediaAndLinkedFolders() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [FakeServer.self]
