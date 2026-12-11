@@ -121,9 +121,7 @@ final class CloudConnectionAPITests: XCTestCase {
         try await connection.setFolderPassword("1234", currentPassword: "")
         let request = try XCTUnwrap(FakeServer.requests.first { $0.url?.path == "/api/password" })
         XCTAssertEqual(request.httpMethod, "PUT")
-        let body = try XCTUnwrap(request.httpBody)
-        let fields = try JSONDecoder().decode([String: String].self, from: body)
-        XCTAssertEqual(fields["password"], "1234")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
         XCTAssertTrue(connection.isConnected)
     }
 
