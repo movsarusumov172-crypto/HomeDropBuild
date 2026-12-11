@@ -762,6 +762,8 @@ struct CloudLibraryView: View {
                     Label("Не удалось загрузить медиатеку", systemImage: "wifi.slash")
                 } description: {
                     Text(error)
+                } actions: {
+                    Button("Повторить") { Task { await library.refresh(connection: connection) } }
                 }
             } else if filteredFiles.isEmpty {
                 ContentUnavailableView {
