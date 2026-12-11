@@ -39,7 +39,7 @@ struct SettingsView: View {
                 }
                 SecureField("Пароль папки, если установлен", text: $password)
                     .focused($focusedField, equals: .password)
-                Toggle("Запомнить пароль для резервного копирования", isOn: $rememberPassword)
+                Toggle("Запомнить пароль на этом iPhone", isOn: $rememberPassword)
                 if !availableFolders.isEmpty {
                     Picker("Моё пространство", selection: $selectedFolder) {
                         Text("Выберите пространство").tag("")
