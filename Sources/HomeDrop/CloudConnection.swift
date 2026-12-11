@@ -206,11 +206,21 @@ final class CloudConnection {
             if address != baseURL.absoluteString { address = baseURL.absoluteString }
             let device: CurrentDevice = try await request(path: "/api/me")
             deviceName = device.name
-            guard !device.isLocked || device.isUnlocked else {
+            if device.isLocked && !device.isUnlocked {
                 needsUnlock = true
-                throw ConnectionError.server(
-                    "Папка защищена паролем. Разблокируйте её в настройках."
-                )
+                guard let password = try FolderPasswordStore().load(
+                    address: address, device: device.name
+                ) else {
+                    throw ConnectionError.server(
+                        "Папка защищена паролем. Разблокируйте её в настройках."
+                    )
+                }
+                let body = try JSONEncoder().encode(["password": password])
+                let result: UnlockResponse = try await request(path: "/api/unlock", body: body)
+                guard result.isUnlocked else {
+                    throw ConnectionError.server("Не удалось разблокировать пространство")
+                }
+                needsUnlock = false
             }
             isConnected = true
             errorMessage = nil

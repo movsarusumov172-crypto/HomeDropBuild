@@ -37,9 +37,6 @@ struct SettingsView: View {
                     connection.address = address
                     Task { await connection.connect() }
                 }
-                TextField("Имя нового устройства", text: $deviceName)
-                    .focused($focusedField, equals: .deviceName)
-                Toggle("Использовать существующую папку", isOn: $claimExisting)
                 SecureField("Пароль папки, если установлен", text: $password)
                     .focused($focusedField, equals: .password)
                 Toggle("Запомнить пароль для резервного копирования", isOn: $rememberPassword)
@@ -80,34 +77,39 @@ struct SettingsView: View {
                     Task { await loadFolders() }
                 }
                 if let folderListError { Text(folderListError).font(.footnote) }
+                DisclosureGroup("Создать новое пространство") {
+                    TextField("Имя нового устройства", text: $deviceName)
+                        .focused($focusedField, equals: .deviceName)
+                    Toggle("Использовать существующую папку", isOn: $claimExisting)
+                    Button("Зарегистрировать устройство") {
+                        focusedField = nil
+                        connection.address = address
+                        let shouldRemember = rememberPassword
+                        Task {
+                            let registered = await connection.register(
+                                name: deviceName, claimExisting: claimExisting, password: password
+                            )
+                            if registered && shouldRemember && !password.isEmpty {
+                                do {
+                                    try FolderPasswordStore().save(
+                                        password,
+                                        address: connection.address,
+                                        device: connection.deviceName
+                                    )
+                                    rememberPassword = true
+                                    passwordMessage = "Пароль сохранён в связке ключей iPhone."
+                                } catch { passwordMessage = error.localizedDescription }
+                            }
+                            password = ""
+                        }
+                    }
+                    .disabled(deviceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
                 if address.lowercased().hasPrefix("http://") {
                     Text("При HTTP пароль и файлы передаются без шифрования в локальной сети.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
-                Button("Зарегистрировать устройство") {
-                    focusedField = nil
-                    connection.address = address
-                    let shouldRemember = rememberPassword
-                    Task {
-                        let registered = await connection.register(
-                            name: deviceName, claimExisting: claimExisting, password: password
-                        )
-                        if registered && shouldRemember && !password.isEmpty {
-                            do {
-                                try FolderPasswordStore().save(
-                                    password,
-                                    address: connection.address,
-                                    device: connection.deviceName
-                                )
-                                rememberPassword = true
-                                passwordMessage = "Пароль сохранён в связке ключей iPhone."
-                            } catch { passwordMessage = error.localizedDescription }
-                        }
-                        password = ""
-                    }
-                }
-                .disabled(deviceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Button("Разблокировать папку") {
                     focusedField = nil
                     connection.address = address
