@@ -20,6 +20,30 @@ final class ViewerPagerTests: XCTestCase {
         try XCTUnwrap(controller.viewControllers?.first as? ViewerPage<Text>)
     }
 
+    func testDismissGestureRejectsSidewaysSwipesBeforePagingStarts() throws {
+        var viewer = pager
+        viewer.onPull = { _, _ in XCTFail("No pull expected during setup") }
+        let coordinator = viewer.makeCoordinator()
+        controller.dataSource = coordinator
+        coordinator.installPullGesture(on: controller)
+        coordinator.update(controller, from: viewer)
+        let pull = try XCTUnwrap(controller.view.gestureRecognizers?
+            .compactMap { $0 as? UIPanGestureRecognizer }
+            .first { $0.delegate === coordinator })
+        XCTAssertEqual(pull.maximumNumberOfTouches, 1)
+        XCTAssertFalse(ViewerPager<Text>.Coordinator.isDownward(CGPoint(x: -300, y: 40)))
+        XCTAssertFalse(ViewerPager<Text>.Coordinator.isDownward(CGPoint(x: 300, y: 80)))
+        XCTAssertFalse(ViewerPager<Text>.Coordinator.isDownward(CGPoint(x: 0, y: -300)))
+        XCTAssertTrue(ViewerPager<Text>.Coordinator.isDownward(CGPoint(x: -40, y: 300)))
+        let current = try visiblePage()
+        XCTAssertNotNil(controller.dataSource?.pageViewController(
+            controller, viewControllerBefore: current
+        ))
+        XCTAssertNotNil(controller.dataSource?.pageViewController(
+            controller, viewControllerAfter: current
+        ))
+    }
+
     func testEverySwipeMovesExactlyOneFrameInBothDirections() throws {
         let coordinator = pager.makeCoordinator()
         coordinator.update(controller, from: pager)

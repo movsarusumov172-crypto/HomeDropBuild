@@ -1,15 +1,6 @@
 import SwiftUI
 import UIKit
 
-// Сравнение по count и index: SwiftUI пропускает updateUIViewController,
-// пока страницы не меняются, — drag-жест закрытия не пересоздаёт rootView
-// каждой страницы на каждом движении пальца.
-extension ViewerPager: Equatable {
-    static func == (lhs: ViewerPager, rhs: ViewerPager) -> Bool {
-        lhs.count == rhs.count && lhs.index == rhs.index
-    }
-}
-
 // The controller keeps its absolute index throughout a swipe, even when the
 // neighbouring controllers are created or released by UIKit.
 @MainActor
@@ -19,6 +10,7 @@ final class ViewerPage<Content: View>: UIHostingController<Content> {
     init(position: Int, content: Content) {
         self.position = position
         super.init(rootView: content)
+        safeAreaRegions = []
         view.backgroundColor = .black
     }
 
@@ -29,6 +21,7 @@ final class ViewerPage<Content: View>: UIHostingController<Content> {
 struct ViewerPager<Content: View>: UIViewControllerRepresentable {
     let count: Int
     @Binding var index: Int
+    var onPull: ((CGFloat, Bool) -> Void)? = nil
     @ViewBuilder let content: (Int) -> Content
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -38,11 +31,9 @@ struct ViewerPager<Content: View>: UIViewControllerRepresentable {
             transitionStyle: .scroll, navigationOrientation: .horizontal
         )
         controller.view.backgroundColor = .black
-        // Пан горизонтального свайпа не должен отменять касания на страницах:
-        // иначе вертикальный свайп «закрыть» обрывается на первых пикселях жеста.
-        (controller.view as? UIScrollView)?.panGestureRecognizer.cancelsTouchesInView = false
         controller.dataSource = context.coordinator
         controller.delegate = context.coordinator
+        context.coordinator.installPullGesture(on: controller)
         context.coordinator.update(controller, from: self)
         return controller
     }
@@ -60,11 +51,49 @@ struct ViewerPager<Content: View>: UIViewControllerRepresentable {
 
     @MainActor
     final class Coordinator: NSObject, UIPageViewControllerDataSource,
-                             UIPageViewControllerDelegate {
+                             UIPageViewControllerDelegate, UIGestureRecognizerDelegate {
         private var pager: ViewerPager
         private var transitionStart: Int?
 
         init(_ pager: ViewerPager) { self.pager = pager }
+
+        func installPullGesture(on controller: UIPageViewController) {
+            guard pager.onPull != nil else { return }
+            let pull = UIPanGestureRecognizer(target: self, action: #selector(handlePull(_:)))
+            pull.maximumNumberOfTouches = 1
+            pull.delegate = self
+            controller.view.addGestureRecognizer(pull)
+            // Decide direction before either gesture moves the content.
+            for case let scroll as UIScrollView in controller.view.subviews {
+                scroll.panGestureRecognizer.require(toFail: pull)
+            }
+        }
+
+        static func isDownward(_ velocity: CGPoint) -> Bool {
+            velocity.y > abs(velocity.x)
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
+            return transitionStart == nil && Self.isDownward(pan.velocity(in: nil))
+        }
+
+        @objc private func handlePull(_ pan: UIPanGestureRecognizer) {
+            // Measure in window coordinates because the entire viewer moves with the finger.
+            let distance = max(0, pan.translation(in: nil).y)
+            switch pan.state {
+            case .changed:
+                pager.onPull?(distance, false)
+            case .ended:
+                let projectionSeconds: CGFloat = 0.15
+                let projected = distance + pan.velocity(in: nil).y * projectionSeconds
+                pager.onPull?(max(distance, projected), true)
+            case .cancelled, .failed:
+                pager.onPull?(0, true)
+            default:
+                break
+            }
+        }
 
         private func page(at position: Int) -> ViewerPage<Content>? {
             guard (0..<pager.count).contains(position) else { return nil }

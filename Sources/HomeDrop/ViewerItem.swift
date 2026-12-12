@@ -169,7 +169,7 @@ struct ViewerPhoto: View {
                         ProgressView()
                     }
                 }
-                .task(id: current) { await load(media) }
+                .task(id: "\(current)|\(connection.serverAddress)") { await load(media) }
                 .onChange(of: current) { _, _ in scale = 1 }
             }
         }

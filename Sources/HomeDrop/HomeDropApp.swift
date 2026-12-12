@@ -54,10 +54,22 @@ struct HomeDropApp: App {
                 .environment(appLock)
                 .tint(.purple)
                 .preferredColorScheme(colorScheme)
-                .task {
-                    await connection.connect()
+                .task(id: scenePhase == .background) {
+                    guard scenePhase != .background else { return }
                     backup.schedule()
-                    await backup.runIfDue()
+                    var previous: NetworkRoute?
+                    for await route in NetworkRoute.updates() {
+                        guard !Task.isCancelled else { return }
+                        guard route != previous else { continue }
+                        previous = route
+                        // Wait through the gap between Wi-Fi disconnect and cellular setup.
+                        guard route.available else { continue }
+                        await connection.networkChanged(cellularOnly: route.cellularOnly)
+                        if connection.isConnected && !Task.isCancelled {
+                            // The monitor must keep receiving paths during long backups.
+                            Task { await backup.runIfDue() }
+                        }
+                    }
                 }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .background {
@@ -65,8 +77,6 @@ struct HomeDropApp: App {
                         PhonePreviews.shared.clear()
                         connection.clearThumbnails()
                     }
-                    guard phase == .active else { return }
-                    Task { await backup.runIfDue() }
                 }
         }
     }

@@ -33,9 +33,10 @@ struct SettingsView: View {
         Form {
             Section("Подключение") {
                 LabeledContent("NAS", value: "192.168.0.130")
-                LabeledContent(
-                    "HomeDrop", value: connection.isConnected ? "Подключён" : "Нет связи"
-                )
+                LabeledContent("HomeDrop", value: connectionStatus)
+                if let server = connection.activeServer {
+                    LabeledContent("Активный адрес", value: server.absoluteString)
+                }
                 if connection.isConnected {
                     LabeledContent("Текущее пространство", value: connection.deviceName)
                 }
@@ -49,7 +50,8 @@ struct SettingsView: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
-                Text("Если основной адрес недоступен, приложение попробует запасной.")
+                Text("Вне дома включите профиль HomeDrop в AmneziaWG. "
+                     + "При первом входе через VPN выберите то же пространство.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Button("Подключиться") {
@@ -101,7 +103,7 @@ struct SettingsView: View {
                             if connected && shouldRemember && !enteredPassword.isEmpty {
                                 do {
                                     try FolderPasswordStore().save(
-                                        enteredPassword, address: connection.address,
+                                        enteredPassword, address: connection.serverAddress,
                                         device: connection.deviceName
                                     )
                                     passwordMessage = "Пароль сохранён в связке ключей iPhone."
@@ -135,7 +137,7 @@ struct SettingsView: View {
                                 do {
                                     try FolderPasswordStore().save(
                                         password,
-                                        address: connection.address,
+                                        address: connection.serverAddress,
                                         device: connection.deviceName
                                     )
                                     rememberPassword = true
@@ -164,7 +166,7 @@ struct SettingsView: View {
                             do {
                                 try FolderPasswordStore().save(
                                     password,
-                                    address: connection.address,
+                                    address: connection.serverAddress,
                                     device: connection.deviceName
                                 )
                                 rememberPassword = true
@@ -178,7 +180,7 @@ struct SettingsView: View {
                 Button("Забыть сохранённый пароль") {
                     do {
                         try FolderPasswordStore().remove(
-                            address: connection.address, device: connection.deviceName
+                            address: connection.serverAddress, device: connection.deviceName
                         )
                         rememberPassword = false
                         passwordMessage = "Пароль удалён из связки ключей."
@@ -297,23 +299,35 @@ struct SettingsView: View {
             updatePasswordState()
         }
         .onChange(of: connection.deviceName) { _, _ in updatePasswordState() }
+        .onChange(of: connection.serverAddress) { _, _ in updatePasswordState() }
         .onChange(of: rememberPassword) { wasRemembered, isRemembered in
             guard wasRemembered && !isRemembered && !connection.deviceName.isEmpty else { return }
             do {
                 try FolderPasswordStore().remove(
-                    address: connection.address, device: connection.deviceName
+                    address: connection.serverAddress, device: connection.deviceName
                 )
             } catch { passwordMessage = error.localizedDescription }
         }
         .task(id: connection.isConnected) { await loadStorage() }
-        .task { await loadFolders() }
+        .task(id: connection.serverAddress) { await loadFolders() }
+    }
+
+    private var connectionStatus: String {
+        if connection.isConnected { return "Подключён" }
+        if connection.needsUnlock { return "Пространство заблокировано" }
+        return connection.activeServer == nil ? "Нет связи" : "Требуется вход"
     }
 
     private func loadFolders() async {
         do {
-            availableFolders = try await connection.deviceFolders()
+            let folders = try await connection.deviceFolders()
+            guard !Task.isCancelled else { return }
+            availableFolders = folders
             folderListError = nil
-        } catch { folderListError = "Не удалось загрузить список: \(error.localizedDescription)" }
+        } catch {
+            guard !Task.isCancelled else { return }
+            folderListError = "Не удалось загрузить список: \(error.localizedDescription)"
+        }
     }
 
     private func saveFolderPassword() async {
@@ -337,11 +351,12 @@ struct SettingsView: View {
             do {
                 if rememberPassword {
                     try FolderPasswordStore().save(
-                        newPassword, address: connection.address, device: connection.deviceName
+                        newPassword, address: connection.serverAddress,
+                        device: connection.deviceName
                     )
                 } else {
                     try FolderPasswordStore().remove(
-                        address: connection.address, device: connection.deviceName
+                        address: connection.serverAddress, device: connection.deviceName
                     )
                 }
             } catch {
@@ -356,7 +371,7 @@ struct SettingsView: View {
         guard !connection.deviceName.isEmpty else { return }
         do {
             rememberPassword = try FolderPasswordStore().load(
-                address: connection.address, device: connection.deviceName
+                address: connection.serverAddress, device: connection.deviceName
             ) != nil
         } catch { passwordMessage = error.localizedDescription }
     }

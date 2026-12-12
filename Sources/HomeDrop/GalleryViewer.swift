@@ -51,28 +51,18 @@ struct GalleryViewer: View {
     }
 
     var body: some View {
-        // GeometryReader даёт реальные inset'ы чёлки и полоски Home: панели
-        // управления живут здесь, а не внутри страниц пейджера, которые
-        // растянуты на весь экран.
-        GeometryReader { screen in
-            ZStack {
-                Color.black.ignoresSafeArea()
-                pages
-                    .brightness(brightness)
-                    .contrast(contrast)
-                    .ignoresSafeArea()
-                if controlsVisible {
-                    controlsOverlay(topInset: screen.safeAreaInsets.top + 4,
-                                    bottomInset: screen.safeAreaInsets.bottom + 4)
-                }
-                if busy {
-                    ProgressView().padding(16).viewerGlass()
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            // При свайпе вниз уходят вместе с фото.
-            .offset(y: max(0, dragDismiss))
+        ZStack {
+            Color.black.ignoresSafeArea()
+            pages
+                .brightness(brightness)
+                .contrast(contrast)
+                .ignoresSafeArea()
+            // Only the media extends behind the notch and home indicator.
+            if controlsVisible { controlsOverlay }
+            if busy { ProgressView().padding(16).viewerGlass() }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .offset(y: dragDismiss)
         .buttonStyle(.plain)
         .foregroundStyle(.white)
         .tint(.white)
@@ -97,7 +87,7 @@ struct GalleryViewer: View {
             Button("ОК") { message = nil }
         } message: { Text(message ?? "") }
         .task { await loadFavorites() }
-        .task(id: index) {
+        .task(id: playbackKey) {
             guard !Task.isCancelled else { return }
             if item.isVideo {
                 // Skip intermediate videos while the user scrubs the filmstrip.
@@ -123,8 +113,13 @@ struct GalleryViewer: View {
         }
     }
 
+    private var playbackKey: String {
+        if case .nas = item { return "\(index)|\(connection.serverAddress)" }
+        return String(index)
+    }
+
     private var pages: some View {
-        ViewerPager(count: collection.count, index: $index) { position in
+        ViewerPager(count: collection.count, index: $index, onPull: handlePull) { position in
             let page = collection[position]
             Group {
                 if page.isVideo {
@@ -145,14 +140,10 @@ struct GalleryViewer: View {
             .onTapGesture {
                 withAnimation(.easeInOut(duration: 0.18)) { controlsVisible.toggle() }
             }
-            // Одновременный жест: горизонтальный свайп листает страницы,
-            // вертикальный — тянет контент вниз и закрывает просмотр.
-            .simultaneousGesture(dismissDrag)
         }
     }
 
-    @ViewBuilder
-    private func controlsOverlay(topInset: CGFloat, bottomInset: CGFloat) -> some View {
+    private var controlsOverlay: some View {
         VStack(spacing: 0) {
             ViewerHeader(date: item.date) { menu }
             Spacer()
@@ -167,28 +158,17 @@ struct GalleryViewer: View {
             ViewerFilmstrip(collection: collection, index: $index)
             actions
         }
-        .padding(.top, topInset)
-        .padding(.bottom, bottomInset)
+        .padding(.bottom, 4)
     }
 
-    // Свайп вниз закрывает просмотр; короткий или прерванный жест возвращает фото назад.
-    // Жест считается вертикальным только когда тянем сильнее по вертикали,
-    // чем по горизонтали, — иначе диагональный свайп дёргает и страницу, и закрытие.
-    private var dismissDrag: some Gesture {
-        DragGesture(minimumDistance: 12)
-            .onChanged { value in
-                let vertical = abs(value.translation.height) > abs(value.translation.width)
-                dragDismiss = vertical ? max(0, value.translation.height) : 0
-            }
-            .onEnded { value in
-                let vertical = abs(value.translation.height) > abs(value.translation.width)
-                let distance = max(value.translation.height, value.predictedEndTranslation.height)
-                if vertical && distance > Self.dismissDragDistance {
-                    dismiss()
-                } else {
-                    withAnimation(.interactiveSpring()) { dragDismiss = 0 }
-                }
-            }
+    private func handlePull(_ distance: CGFloat, ended: Bool) {
+        if !ended {
+            dragDismiss = distance
+        } else if distance > Self.dismissDragDistance {
+            dismiss()
+        } else {
+            withAnimation(.interactiveSpring()) { dragDismiss = 0 }
+        }
     }
 
     @ViewBuilder

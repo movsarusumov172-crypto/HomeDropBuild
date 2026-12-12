@@ -1054,7 +1054,7 @@ struct CloudImageThumbnail: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .task(id: media.previewID) {
+        .task(id: "\(media.previewID)|\(connection.serverAddress)") {
             image = nil
             failed = false
             do {
@@ -1095,7 +1095,7 @@ struct CloudVideoThumbnail: View {
                 .foregroundStyle(.white)
                 .shadow(radius: 3)
         }
-        .task(id: media.previewID) {
+        .task(id: "\(media.previewID)|\(connection.serverAddress)") {
             image = nil
             duration = nil
             guard let url = connection.mediaURL(for: media.file) else { return }

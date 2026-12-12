@@ -16,6 +16,10 @@ private final class FakeServer: URLProtocol {
     override func startLoading() {
         Self.requests.append(request)
         let path = request.url?.path ?? ""
+        if request.url?.host == "unreachable.test" {
+            client?.urlProtocol(self, didFailWithError: URLError(.timedOut))
+            return
+        }
         let responseBody: String
         switch path {
         case "/api/device-folders":
@@ -87,6 +91,9 @@ private final class FakeServer: URLProtocol {
             && request.value(forHTTPHeaderField: "If-Modified-Since") == Self.lastModified
             && Self.lastModified != nil
         var status = notModified ? 304 : 200
+        if path == "/api/me", request.url?.host == "signed-out.test" {
+            status = 401
+        }
         if path == "/media/photo/sample.png" && Self.thumbnailFailures > 0 {
             Self.thumbnailFailures -= 1
             status = 503
@@ -110,6 +117,63 @@ private final class FakeServer: URLProtocol {
 
 @MainActor
 final class CloudConnectionAPITests: XCTestCase {
+    func testSwitchingToCellularAndBackPreservesHomeAddressAndLibraryScope() async {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FakeServer.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let connection = CloudConnection(session: session, uploadSession: session)
+        let home = "http://192.168.0.57:8090"
+        connection.address = home
+        connection.fallbackAddress = "http://10.8.1.3:8090"
+        FakeServer.requests = []
+        await connection.networkChanged(cellularOnly: false)
+        let scope = CloudLibrary.scope(for: connection)
+        await connection.networkChanged(cellularOnly: true)
+        XCTAssertEqual(connection.activeServer?.host, "10.8.1.3")
+        XCTAssertEqual(CloudLibrary.scope(for: connection), scope)
+        XCTAssertEqual(connection.address, home)
+        XCTAssertEqual(UserDefaults.standard.string(forKey: "serverAddress"), home)
+        await connection.networkChanged(cellularOnly: false)
+        XCTAssertEqual(connection.serverAddress, home)
+        XCTAssertEqual(FakeServer.requests.compactMap { $0.url?.host },
+                       ["192.168.0.57", "10.8.1.3", "192.168.0.57"])
+    }
+
+    func testTimeoutUsesVPNForFolderPickerAndLoginDoesNotFallThrough() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FakeServer.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let connection = CloudConnection(session: session, uploadSession: session)
+        connection.address = "http://unreachable.test"
+        connection.fallbackAddress = "http://signed-out.test"
+        FakeServer.requests = []
+        await connection.connect()
+        XCTAssertFalse(connection.isConnected)
+        XCTAssertEqual(connection.activeServer?.host, "signed-out.test")
+        _ = try await connection.deviceFolders()
+        XCTAssertEqual(FakeServer.requests.compactMap { $0.url?.host },
+                       ["unreachable.test", "signed-out.test", "signed-out.test"])
+        connection.address = "http://signed-out.test"
+        connection.fallbackAddress = "http://example.test"
+        FakeServer.requests = []
+        await connection.connect()
+        XCTAssertFalse(connection.isConnected)
+        XCTAssertEqual(FakeServer.requests.count, 1)
+    }
+
+    func testRestoresDefaultHomeOnlyWhenVPNOverwroteIt() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("http://10.8.1.3:8090", forKey: "serverAddress")
+        defaults.set("http://10.8.1.3:8090", forKey: "serverFallbackAddress")
+        XCTAssertEqual(CloudConnection.savedPrimary(in: defaults), "http://192.168.0.57:8090")
+        defaults.set("http://example.test", forKey: "serverAddress")
+        XCTAssertEqual(CloudConnection.savedPrimary(in: defaults), "http://example.test")
+    }
+
     func testLoadsLibraryPageAndPassesCursor() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [FakeServer.self]
