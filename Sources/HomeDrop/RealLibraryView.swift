@@ -239,6 +239,7 @@ struct PhoneLibraryView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(asset.mediaType == .video ? "Видео" : "Фото")
         .accessibilityIdentifier("library.phoneAsset")
         .contextMenu {
             if !selecting {

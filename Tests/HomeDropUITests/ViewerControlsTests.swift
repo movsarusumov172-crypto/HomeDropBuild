@@ -2,10 +2,20 @@ import XCTest
 
 final class ViewerControlsTests: XCTestCase {
     @MainActor
+    private func logFailure() {
+        if testRun?.hasSucceeded == false {
+            print(XCUIApplication().debugDescription)
+            print(XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.debugDescription)
+        }
+    }
+
+    @MainActor
     func testViewerButtonsDoNotTogglePhotoControls() {
+        defer { logFailure() }
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = [
+            "-AppleLanguages", "(en)",
             "-serverAddress", "http://127.0.0.1:8090",
             "-serverFallbackAddress", "http://127.0.0.1:8090"
         ]
@@ -13,7 +23,11 @@ final class ViewerControlsTests: XCTestCase {
         let phone = app.buttons["Телефон"]
         XCTAssertTrue(phone.waitForExistence(timeout: 10))
         phone.tap()
-        let tile = app.buttons.matching(identifier: "library.phoneAsset").firstMatch
+        let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let allow = system.alerts.buttons["Allow Full Access"]
+        if allow.waitForExistence(timeout: 3) { allow.tap() }
+        let tile = app.descendants(matching: .any)
+            .matching(identifier: "library.phoneAsset").firstMatch
         XCTAssertTrue(tile.waitForExistence(timeout: 10))
         tile.tap()
         let back = app.buttons["viewer.back"]
