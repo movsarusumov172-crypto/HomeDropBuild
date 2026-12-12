@@ -45,13 +45,13 @@ struct SettingsView: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
-                TextField("Запасной адрес через VPN", text: $fallbackAddress)
+                TextField("Запасной адрес из интернета", text: $fallbackAddress)
                     .focused($focusedField, equals: .fallbackAddress)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
-                Text("Вне дома включите профиль HomeDrop в AmneziaWG. "
-                     + "При первом входе через VPN выберите то же пространство.")
+                Text("Вне дома домашний адрес недоступен — приложение автоматически "
+                     + "попробует запасной через интернет. Пространство и пароль те же.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Button("Подключиться") {

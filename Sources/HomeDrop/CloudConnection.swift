@@ -178,20 +178,21 @@ final class CloudConnection {
             return
         }
         let configuration = URLSessionConfiguration.default
-        // Вне дома телефон работает через VPN-адрес по мобильной сети, её не блокируем.
+        // Вне дома телефон работает через доменный адрес по мобильной сети, её не блокируем.
         configuration.allowsCellularAccess = true
         configuration.allowsExpensiveNetworkAccess = true
         configuration.allowsConstrainedNetworkAccess = true
         self.uploadSession = URLSession(configuration: configuration)
     }
     private static let homeServer = "http://192.168.0.57:8090"
-    private static let vpnServer = "http://10.8.1.3:8090"
+    // Секретный ключ в пути — пропуск через nginx на VPS к домашнему серверу.
+    private static let internetServer = "https://saverstt.ru/637a457602c3cc6ff842fd568a12f53a"
 
     static func savedPrimary(in defaults: UserDefaults) -> String {
         let saved = defaults.string(forKey: "serverAddress") ?? homeServer
-        let fallback = defaults.string(forKey: "serverFallbackAddress") ?? vpnServer
+        let fallback = defaults.string(forKey: "serverFallbackAddress") ?? internetServer
         // Previous builds could overwrite the default LAN address with the VPN address.
-        return saved == vpnServer && fallback == vpnServer ? homeServer : saved
+        return saved == internetServer && fallback == internetServer ? homeServer : saved
     }
 
     var address = CloudConnection.savedPrimary(in: .standard) {
@@ -200,7 +201,7 @@ final class CloudConnection {
         }
     }
     var fallbackAddress = UserDefaults.standard.string(forKey: "serverFallbackAddress")
-        ?? CloudConnection.vpnServer {
+        ?? CloudConnection.internetServer {
         didSet {
             if fallbackAddress != oldValue { resetRoute() }
         }
@@ -242,18 +243,24 @@ final class CloudConnection {
     }
 
     static func validatedServerURL(_ address: String) -> URL? {
-        guard var components = URLComponents(string: address),
+        guard let components = URLComponents(string: address),
               ["http", "https"].contains(components.scheme?.lowercased() ?? ""),
               components.host != nil,
               components.user == nil,
               components.password == nil,
-              components.path.isEmpty || components.path == "/",
               components.query == nil,
               components.fragment == nil else {
             return nil
         }
-        components.path = ""
+        // Путь сохраняется: у доменного адреса это секретный префикс, например /637a...
         return components.url
+    }
+
+    // Собирает URL запроса с учётом префикса базового адреса (например /homedrop-ключ).
+    private static func serverURL(baseURL: URL, path: String) -> URL? {
+        let prefix = baseURL.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let combined = prefix.isEmpty ? path : "/" + prefix + path
+        return URL(string: combined, relativeTo: baseURL)?.absoluteURL
     }
 
     private var baseURL: URL? { activeServer ?? Self.validatedServerURL(address) }
@@ -290,7 +297,7 @@ final class CloudConnection {
                 if let network = error as? URLError, NetworkRoute.canRetry(network) {
                     if server != candidates.last { continue }
                     activeServer = nil
-                    let hint = server == fallback ? " Проверьте туннель AmneziaWG на iPhone." : ""
+                    let hint = server == fallback ? " Проверьте интернет на телефоне." : ""
                     errorMessage = "Нет связи с \(server.absoluteString).\(hint)"
                 } else {
                     errorMessage = error.localizedDescription
@@ -560,7 +567,7 @@ final class CloudConnection {
     func mediaURL(for file: CloudFile) -> URL? {
         guard file.url.hasPrefix("/media/") || file.url.hasPrefix("/linked/") else { return nil }
         guard let baseURL else { return nil }
-        return URL(string: file.url, relativeTo: baseURL)?.absoluteURL
+        return Self.serverURL(baseURL: baseURL, path: file.url)
     }
 
     func thumbnail(
@@ -906,7 +913,8 @@ final class CloudConnection {
     private func request<Response: Decodable>(
         path: String, body: Data? = nil, method: String = "POST"
     ) async throws -> Response {
-        guard let baseURL, let url = URL(string: path, relativeTo: baseURL)?.absoluteURL else {
+        guard let baseURL,
+              let url = Self.serverURL(baseURL: baseURL, path: path) else {
             throw ConnectionError.invalidAddress
         }
         var request = URLRequest(url: url)
