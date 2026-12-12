@@ -12,6 +12,7 @@ actor CloudThumbnails {
         let image: UIImage
         let lastModified: String?
         let requiresRevalidation: Bool
+        var duration: TimeInterval?
 
         init(image: UIImage, lastModified: String?, requiresRevalidation: Bool) {
             self.image = image
@@ -39,7 +40,7 @@ actor CloudThumbnails {
 
     func photo(
         url: URL, file: CloudFile, session: URLSession, scope: String, maxPixels: Int,
-        fallbackToOriginal: Bool
+        fallbackToOriginal: Bool, supportsThumbnails: Bool
     ) async throws -> UIImage {
         let key = "\(scope)|\(url.absoluteString)|\(file.size)|\(file.modifiedAtMs)|\(maxPixels)"
         if let cached = cache.object(forKey: key as NSString), !cached.requiresRevalidation {
@@ -59,7 +60,7 @@ actor CloudThumbnails {
             target = thumbnailURL
         }
         var request = URLRequest(url: target, cachePolicy: .reloadIgnoringLocalCacheData)
-        if !fallbackToOriginal && target != url {
+        if !supportsThumbnails && !fallbackToOriginal && target != url {
             var probe = request
             probe.httpMethod = "HEAD"
             let (_, response) = try await requestMetadata(session: session, request: probe)
@@ -80,7 +81,9 @@ actor CloudThumbnails {
         var (download, response) = try await download(session: session, request: request)
         if let http = response as? HTTPURLResponse, http.statusCode == 415, target != url {
             removeTemporaryFile(download)
-            guard fallbackToOriginal else { throw ThumbnailError.unavailable }
+            guard fallbackToOriginal && !supportsThumbnails else {
+                throw ThumbnailError.unavailable
+            }
             request.url = url
             (download, response) = try await self.download(session: session, request: request)
         }
@@ -139,11 +142,17 @@ actor CloudThumbnails {
         return (UIImage(cgImage: result.image), duration.isFinite && duration >= 0 ? duration : nil)
     }
 
-    func videoDuration(url: URL) async throws -> TimeInterval? {
+    func videoDuration(url: URL, file: CloudFile, scope: String) async throws -> TimeInterval? {
+        let key = "\(scope)|\(url.absoluteString)|\(file.size)|\(file.modifiedAtMs)|400"
+        let entry = cache.object(forKey: key as NSString)
+        if let duration = entry?.duration { return duration }
         try await acquire()
         defer { release() }
+        if let duration = entry?.duration { return duration }
         let duration = try await AVURLAsset(url: url).load(.duration).seconds
-        return duration.isFinite && duration >= 0 ? duration : nil
+        guard duration.isFinite && duration >= 0 else { return nil }
+        entry?.duration = duration
+        return duration
     }
 
     private func download(

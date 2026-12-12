@@ -24,7 +24,7 @@ struct BackupPhotoReadError: LocalizedError {
 final class MediaBackup {
     static let taskIdentifier = "com.homedrop.personal.backup"
     private static let minimumInterval: TimeInterval = 24 * 60 * 60
-    private static let maximumPhotoReadFailures = 10
+    private static let maximumConsecutiveReadFailures = 10
     private static let photoReadAttempts = 2
     private let connection: CloudConnection
     private let defaults: UserDefaults
@@ -92,7 +92,7 @@ final class MediaBackup {
         defer {
             endBackgroundTime()
             isRunning = false
-            if uploadedCount > 0 { connection.mediaRevision += 1 }
+            if uploadedCount > 0 { connection.galleryDidChange() }
             if hasPendingManualBackup { schedule() }
             if backgroundTimeExpired && UIApplication.shared.applicationState == .active {
                 Task { await runIfDue() }
@@ -104,16 +104,11 @@ final class MediaBackup {
                 throw ConnectionError.server("Для резервной копии нужен полный доступ к медиатеке.")
             }
             await connection.connect()
-            if connection.needsUnlock && !connection.deviceName.isEmpty {
-                let password = try FolderPasswordStore().load(
-                    address: connection.address, device: connection.deviceName
-                )
-                if let password { await connection.unlock(password: password) }
-            }
             guard connection.isConnected else {
                 throw ConnectionError.server(connection.errorMessage ?? "Сервер недоступен")
             }
-            var index = try readIndex()
+            let destination = indexKey
+            var index = try await readIndex()
             async let photos = connection.files(kind: "photo")
             async let videos = connection.files(kind: "video")
             async let other = connection.files(kind: "file")
@@ -138,6 +133,7 @@ final class MediaBackup {
             completedCount = 0
             uploadedCount = 0
             var failedCount = 0
+            var consecutiveFailures = 0
             var lastPhotoError: BackupPhotoReadError?
             for position in 0..<result.count {
                 try Task.checkCancellation()
@@ -153,21 +149,23 @@ final class MediaBackup {
                     record: index[asset.localIdentifier], version: version, stored: stored
                 ) {
                     do {
-                        let uploaded = try await upload(asset: asset)
+                        let uploaded = try await upload(asset: asset, destination: destination)
                         index[asset.localIdentifier] = BackupRecord(version: version, files: uploaded)
-                        try writeIndex(index)
+                        try await writeIndex(index, destination: destination)
                         stored.formUnion(uploaded)
                         uploadedCount += 1
+                        consecutiveFailures = 0
                     } catch let photoError as BackupPhotoReadError {
                         if backgroundTimeExpired { throw photoError }
                         failedCount += 1
+                        consecutiveFailures += 1
                         lastPhotoError = photoError
                     }
                 }
                 completedCount += 1
                 status = "Проверено \(completedCount) из \(totalCount), "
                     + "скопировано \(uploadedCount), ошибок \(failedCount)"
-                if failedCount >= Self.maximumPhotoReadFailures { break }
+                if consecutiveFailures >= Self.maximumConsecutiveReadFailures { break }
             }
             if let lastPhotoError {
                 status = "Проверено \(completedCount) из \(totalCount), "
@@ -175,6 +173,7 @@ final class MediaBackup {
                     + "Они будут проверены снова. \(lastPhotoError.localizedDescription)"
                 return false
             }
+            try checkDestination(destination)
             defaults.set(Date(), forKey: completionKey)
             defaults.set(false, forKey: manualRequestKey)
             if !isEnabled {
@@ -224,16 +223,38 @@ final class MediaBackup {
         return defaults.object(forKey: oldKey) != nil && defaults.object(forKey: indexKey) == nil
     }
 
-    private func readIndex() throws -> [String: BackupRecord] {
+    private func readIndex() async throws -> [String: BackupRecord] {
         guard let value = defaults.object(forKey: indexKey) else { return [:] }
         guard let data = value as? Data else {
             throw ConnectionError.server("Журнал резервного копирования повреждён")
         }
-        return try JSONDecoder().decode([String: BackupRecord].self, from: data)
+        return try await Self.decodeIndex(data)
     }
 
-    private func writeIndex(_ index: [String: BackupRecord]) throws {
-        defaults.set(try JSONEncoder().encode(index), forKey: indexKey)
+    nonisolated private static func decodeIndex(
+        _ data: Data
+    ) async throws -> [String: BackupRecord] {
+        try JSONDecoder().decode([String: BackupRecord].self, from: data)
+    }
+
+    nonisolated private static func encodeIndex(
+        _ index: [String: BackupRecord]
+    ) async throws -> Data {
+        try JSONEncoder().encode(index)
+    }
+
+    private func checkDestination(_ destination: String) throws {
+        guard connection.isConnected, destination == indexKey else {
+            throw ConnectionError.server("Пространство изменилось. Копирование остановлено.")
+        }
+    }
+
+    private func writeIndex(
+        _ index: [String: BackupRecord], destination: String
+    ) async throws {
+        let data = try await Self.encodeIndex(index)
+        try checkDestination(destination)
+        defaults.set(data, forKey: destination)
     }
 
     func uploadSelected(asset: PHAsset) async throws {
@@ -242,15 +263,16 @@ final class MediaBackup {
         }
         isRunning = true
         defer { isRunning = false }
-        let files = try await upload(asset: asset)
-        var index = try readIndex()
+        let destination = indexKey
+        let files = try await upload(asset: asset, destination: destination)
+        var index = try await readIndex()
         let version = asset.modificationDate?.timeIntervalSince1970.description ?? "original"
         index[asset.localIdentifier] = BackupRecord(version: version, files: files)
-        try writeIndex(index)
-        connection.mediaRevision += 1
+        try await writeIndex(index, destination: destination)
+        connection.galleryDidChange()
     }
 
-    private func upload(asset: PHAsset) async throws -> [UploadedFile] {
+    private func upload(asset: PHAsset, destination: String) async throws -> [UploadedFile] {
         guard connection.isConnected else {
             throw ConnectionError.server("Подключитесь к HomeDrop в настройках")
         }
@@ -263,12 +285,17 @@ final class MediaBackup {
         var uploaded: [UploadedFile] = []
         for resource in resources {
             try Task.checkCancellation()
-            uploaded.append(try await upload(resource: resource, date: asset.creationDate))
+            let file = try await upload(
+                resource: resource, date: asset.creationDate, destination: destination
+            )
+            uploaded.append(file)
         }
         return uploaded
     }
 
-    private func upload(resource: PHAssetResource, date: Date?) async throws -> UploadedFile {
+    private func upload(
+        resource: PHAssetResource, date: Date?, destination: String
+    ) async throws -> UploadedFile {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -295,6 +322,7 @@ final class MediaBackup {
             )
         }
         try Task.checkCancellation()
+        try checkDestination(destination)
         return try await connection.uploadOriginal(at: file)
     }
 

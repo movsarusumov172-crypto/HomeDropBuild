@@ -37,7 +37,7 @@ private final class FakeServer: URLProtocol {
             } else {
                 responseBody = #"{"files":[{"name":"new.jpg","size":3,"modifiedAtMs":2,"#
                     + #""url":"/media/photo/new.jpg","kind":"photo"}],"#
-                    + #""nextCursor":"next-page","lockedFolders":[]}"#
+                    + #""nextCursor":"next-page","lockedFolders":[],"supportsThumbnails":true}"#
             }
         case "/api/upload/check":
             responseBody = #"{"exists":false}"#
@@ -122,9 +122,10 @@ final class CloudConnectionAPITests: XCTestCase {
             URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems
         }
         XCTAssertEqual(query?.first { $0.name == "cursor" }?.value, "next-page")
+        XCTAssertEqual(query?.first { $0.name == "limit" }?.value, "960")
     }
 
-    func testLibraryKeepsLoadedPagesUntilSpaceChanges() async {
+    func testLibraryKeepsLoadedPagesUntilSpaceChanges() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [FakeServer.self]
         let session = URLSession(configuration: configuration)
@@ -143,10 +144,29 @@ final class CloudConnectionAPITests: XCTestCase {
         XCTAssertEqual(FakeServer.requests.count, 2)
         XCTAssertEqual(library.files.count, 2)
 
+        let photo = try XCTUnwrap(library.files.first)
+        _ = try await connection.toggleFavorite(photo.file, isVideo: false)
+        let albumItems = try await library.primaryMedia(connection: connection)
+        XCTAssertEqual(albumItems.map(\.file.name), ["old.jpg", "new.jpg"])
+        XCTAssertEqual(FakeServer.requests.map(\.url?.path), [
+            "/api/library", "/api/library", "/api/favorites"
+        ])
+
+        connection.galleryDidChange()
+        library.startIfNeeded(connection: connection)
+        XCTAssertEqual(library.files.count, 2)
+        _ = try await library.primaryMedia(connection: connection)
+        XCTAssertEqual(FakeServer.requests.count, 5)
+
         connection.deviceName = "Second"
-        await library.refresh(connection: connection)
-        XCTAssertEqual(FakeServer.requests.count, 4)
+        library.startIfNeeded(connection: connection)
+        XCTAssertTrue(library.files.isEmpty)
+        _ = try await library.primaryMedia(connection: connection)
+        XCTAssertEqual(FakeServer.requests.count, 7)
         XCTAssertEqual(library.scope, CloudLibrary.scope(for: connection))
+        connection.isConnected = false
+        library.startIfNeeded(connection: connection)
+        XCTAssertTrue(library.files.isEmpty)
     }
 
     func testSwitchingSpaceRefreshesMediaAndLinkedFolders() async throws {
@@ -265,6 +285,7 @@ final class CloudConnectionAPITests: XCTestCase {
         XCTAssertEqual(trash.first?.name, "a.jpg")
         if let item = trash.first { try await connection.restoreTrash(item) }
         XCTAssertEqual(connection.mediaRevision, 2)
+        XCTAssertEqual(connection.galleryRevision, 2)
         XCTAssertEqual(FakeServer.requests.map(\.httpMethod), ["POST", "GET", "POST"])
     }
 
@@ -325,7 +346,11 @@ final class CloudConnectionAPITests: XCTestCase {
             name: "sample.png", size: Int64(FakeServer.imageData.count),
             modifiedAtMs: 1, url: "/media/photo/sample.png"
         )
-        let thumbnail = try await connection.thumbnail(for: file)
+        _ = try await connection.libraryPage()
+        FakeServer.requests = []
+        let thumbnail = try await connection.thumbnail(for: file, fallbackToOriginal: false)
+        XCTAssertEqual(FakeServer.requests.map(\.httpMethod), ["GET"])
+        XCTAssertEqual(FakeServer.requests.first?.url?.query, "thumbnail=1")
         XCTAssertLessThanOrEqual(thumbnail.size.width, 400)
         XCTAssertLessThanOrEqual(thumbnail.size.height, 400)
     }

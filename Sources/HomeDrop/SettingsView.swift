@@ -163,6 +163,7 @@ struct SettingsView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
+            .disabled(backup.isRunning)
             Section("Внешний вид") {
                 Picker("Тема", selection: $appearance) {
                     Text("Системная").tag("system")

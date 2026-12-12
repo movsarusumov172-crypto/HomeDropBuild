@@ -3,6 +3,7 @@ import SwiftUI
 
 struct AlbumsView: View {
     let space: StorageSpace
+    @Environment(CloudConnection.self) private var connection
     @State private var phonePosition: String?
     @State private var cloudPosition: String?
 
@@ -11,6 +12,7 @@ struct AlbumsView: View {
             PhoneAlbumsView(position: $phonePosition)
         } else {
             CloudAlbumsView(position: $cloudPosition)
+                .id(CloudLibrary.scope(for: connection))
         }
     }
 }

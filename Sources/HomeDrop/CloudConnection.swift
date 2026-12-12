@@ -115,6 +115,7 @@ struct CloudLibraryPage: Decodable {
     let files: [CloudLibraryItem]
     let nextCursor: String?
     let lockedFolders: [String]
+    let supportsThumbnails: Bool?
 }
 
 private struct FolderList: Decodable {
@@ -186,6 +187,7 @@ final class CloudConnection {
         ?? "http://192.168.0.57:8090" {
         didSet {
             if address != oldValue {
+                supportsThumbnails = false
                 Task { await thumbnails.clear() }
                 isConnected = false
                 deviceName = ""
@@ -201,6 +203,13 @@ final class CloudConnection {
     var folderHasPassword = false
     var linkedRevision = 0
     var mediaRevision = 0
+    private(set) var galleryRevision = 0
+    private var supportsThumbnails = false
+
+    func galleryDidChange() {
+        galleryRevision += 1
+        mediaRevision += 1
+    }
 
     static func validatedServerURL(_ address: String) -> URL? {
         guard var components = URLComponents(string: address),
@@ -293,9 +302,19 @@ final class CloudConnection {
     func libraryPage(cursor: String? = nil) async throws -> CloudLibraryPage {
         var components = URLComponents()
         components.path = "/api/library"
-        if let cursor { components.queryItems = [URLQueryItem(name: "cursor", value: cursor)] }
+        if let cursor {
+            // Keep the first response small. Older servers ignore the optional limit.
+            let continuationPageSize = 960
+            components.queryItems = [
+                URLQueryItem(name: "cursor", value: cursor),
+                URLQueryItem(name: "limit", value: String(continuationPageSize))
+            ]
+        }
         guard let path = components.string else { throw ConnectionError.invalidAddress }
-        return try await request(path: path)
+        let server = address
+        let page: CloudLibraryPage = try await request(path: path)
+        if address == server { supportsThumbnails = page.supportsThumbnails == true }
+        return page
     }
 
     func deviceFolders() async throws -> [DeviceFolder] {
@@ -389,10 +408,12 @@ final class CloudConnection {
             throw ConnectionError.server("Удаление из другой папки недоступно")
         }
         try await changeTrash(TrashOperation(action: "move", kind: kind, name: file.name))
+        if kind == "photo" || kind == "video" { galleryRevision += 1 }
     }
 
     func restoreTrash(_ file: TrashedFile) async throws {
         try await changeTrash(TrashOperation(action: "restore", id: file.id))
+        if file.kind == "photo" || file.kind == "video" { galleryRevision += 1 }
     }
 
     private func changeTrash(_ operation: TrashOperation) async throws {
@@ -449,7 +470,7 @@ final class CloudConnection {
         guard let url = mediaURL(for: file) else { throw ConnectionError.invalidAddress }
         return try await thumbnails.photo(
             url: url, file: file, session: session, scope: deviceName, maxPixels: maxPixels,
-            fallbackToOriginal: fallbackToOriginal
+            fallbackToOriginal: fallbackToOriginal, supportsThumbnails: supportsThumbnails
         )
     }
 
@@ -457,8 +478,9 @@ final class CloudConnection {
         try await thumbnails.video(url: url)
     }
 
-    func videoDuration(url: URL) async throws -> TimeInterval? {
-        try await thumbnails.videoDuration(url: url)
+    func videoDuration(for file: CloudFile) async throws -> TimeInterval? {
+        guard let url = mediaURL(for: file) else { throw ConnectionError.invalidAddress }
+        return try await thumbnails.videoDuration(url: url, file: file, scope: deviceName)
     }
 
     func clearThumbnails() async {
@@ -626,10 +648,11 @@ final class CloudConnection {
             if exists { return false }
         }
 
-        _ = try await sendFile(
+        let uploaded = try await sendFile(
             at: url, baseURL: baseURL, encodedName: encodedName,
             contentType: contentType, modifiedAt: values.contentModificationDate
         )
+        if uploaded.kind == "photo" || uploaded.kind == "video" { galleryDidChange() }
         return true
     }
 
@@ -788,6 +811,13 @@ final class CloudConnection {
         }
         let (data, response) = try await session.data(for: request)
         try validate(response, data: data)
+        return try await Self.decodeResponse(data)
+    }
+
+    nonisolated private static func decodeResponse<Response: Decodable>(
+        _ data: Data
+    ) async throws -> Response {
+        try Task.checkCancellation()
         return try JSONDecoder().decode(Response.self, from: data)
     }
 }

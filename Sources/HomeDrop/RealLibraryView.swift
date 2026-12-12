@@ -29,6 +29,7 @@ private struct OpenPhoneAsset: Hashable {
 
 private struct OpenCloudMedia: Hashable {
     let media: CloudMedia
+    let items: [CloudMedia]
 
     static func == (left: OpenCloudMedia, right: OpenCloudMedia) -> Bool {
         left.media.id == right.media.id
@@ -821,8 +822,11 @@ struct CloudLibraryView: View {
         .onChange(of: search) { _, _ in updateSearchResults() }
         .onChange(of: groupingName) { _, _ in rebuildSections() }
         .onChange(of: library.changeVersion) { _, _ in updateSearchResults() }
+        .onChange(of: selecting) { _, _ in updateSelectionIDs() }
         .onChange(of: CloudLibrary.scope(for: connection)) { _, _ in
             position = nil
+            openedMedia = nil
+            selecting = false
             selected.removeAll()
         }
         .overlay {
@@ -889,12 +893,12 @@ struct CloudLibraryView: View {
 
     var body: some View {
         galleryWithControls
-        .task(id: libraryRevision) {
+        .task(id: CloudLibrary.revision(for: connection)) {
             library.startIfNeeded(connection: connection)
             updateSearchResults()
         }
         .navigationDestination(item: $openedMedia) { item in
-            CloudPhotoView(media: item.media, items: filteredFiles)
+            CloudPhotoView(media: item.media, items: item.items)
         }
         .sheet(item: $share, onDismiss: clearShare) { item in
             GalleryShareSheet(files: item.files)
@@ -922,13 +926,9 @@ struct CloudLibraryView: View {
         files.filter { selected.contains($0.id) }
     }
 
-    private var libraryRevision: String {
-        "\(connection.address):\(connection.deviceName):\(connection.isConnected):"
-            + "\(connection.linkedRevision):\(connection.mediaRevision)"
-    }
-
     private var filteredFiles: [CloudMedia] {
-        search.isEmpty ? files : searchResults
+        guard isCurrentScope else { return [] }
+        return search.isEmpty ? files : searchResults
     }
 
     private func updateSearchResults() {
@@ -947,7 +947,11 @@ struct CloudLibraryView: View {
                   timestamp < Date.distantFuture.timeIntervalSince1970 else { return nil }
             return Date(timeIntervalSince1970: timestamp)
         }
-        sectionIDs = sections.flatMap { $0.items.map(\.id) }
+        updateSelectionIDs()
+    }
+
+    private func updateSelectionIDs() {
+        sectionIDs = selecting ? sections.flatMap { $0.items.map(\.id) } : []
     }
 
     private func cloudTile(_ media: CloudMedia) -> some View {
@@ -955,7 +959,9 @@ struct CloudLibraryView: View {
             if selecting {
                 if selected.contains(media.id) { selected.remove(media.id) }
                 else { selected.insert(media.id) }
-            } else { openedMedia = OpenCloudMedia(media: media) }
+            } else {
+                openedMedia = OpenCloudMedia(media: media, items: filteredFiles)
+            }
         } label: {
             CloudThumbnail(media: media)
                 .overlay(alignment: .bottomTrailing) {
@@ -1167,7 +1173,7 @@ struct CloudVideoThumbnail: View {
             do {
                 image = try await connection.thumbnail(for: media.file, fallbackToOriginal: false)
                 guard !Task.isCancelled else { return }
-                if let seconds = try await connection.videoDuration(url: url) {
+                if let seconds = try await connection.videoDuration(for: media.file) {
                     duration = formatMediaDuration(seconds)
                 }
             } catch ThumbnailError.unavailable {

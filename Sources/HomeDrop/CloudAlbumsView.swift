@@ -3,9 +3,9 @@ import SwiftUI
 struct CloudAlbumsView: View {
     @Binding var position: String?
     @Environment(CloudConnection.self) private var connection
+    @Environment(CloudLibrary.self) private var library
     @State private var albums: [CloudAlbum] = []
-    @State private var media: [CloudMedia] = []
-    @State private var availableItems = Set<CloudAlbumItem>()
+    @State private var availableItems: [CloudAlbumItem: CloudMedia] = [:]
     @State private var error: String?
     @State private var search = ""
     @FocusState private var searchFocused: Bool
@@ -97,29 +97,36 @@ struct CloudAlbumsView: View {
             }
             Button("Отмена", role: .cancel) {}
         } message: { Text("Фотографии и видео на NAS останутся.") }
-        .task(id: "\(connection.isConnected):\(connection.mediaRevision)") { await load() }
-        .refreshable { await load() }
+        .task(id: "\(CloudLibrary.scope(for: connection))|\(connection.mediaRevision)") {
+            await load()
+        }
+        .refreshable {
+            await library.refresh(connection: connection)
+            await load()
+        }
     }
 
     private func load() async {
         guard connection.isConnected else {
+            albums = []
+            availableItems = [:]
             error = "Подключитесь к HomeDrop в настройках."
             return
         }
         do {
             async let albumList = connection.albums()
-            async let photos = connection.files(kind: "photo")
-            async let videos = connection.files(kind: "video")
-            let (loadedAlbums, photoFiles, videoFiles) = try await (albumList, photos, videos)
+            let media = try await library.primaryMedia(connection: connection)
+            let loadedAlbums = try await albumList
+            try Task.checkCancellation()
             albums = loadedAlbums
-            media = photoFiles.map { CloudMedia(file: $0, isVideo: false) }
-                + videoFiles.map { CloudMedia(file: $0, isVideo: true) }
-            availableItems = Set(media.map {
-                CloudAlbumItem(kind: $0.isVideo ? "video" : "photo", name: $0.file.name)
-            })
+            availableItems = media.reduce(into: [:]) { index, item in
+                let kind = item.isVideo ? "video" : "photo"
+                index[CloudAlbumItem(kind: kind, name: item.file.name)] = item
+            }
             error = nil
-        }
-        catch { self.error = error.localizedDescription }
+        } catch is CancellationError {
+            return
+        } catch { self.error = error.localizedDescription }
     }
 
     private var filteredAlbums: [CloudAlbum] {
@@ -128,17 +135,13 @@ struct CloudAlbumsView: View {
 
     private func cover(for album: CloudAlbum) -> CloudMedia? {
         for item in album.items {
-            if let cover = media.first(where: {
-                $0.file.name == item.name && ($0.isVideo ? "video" : "photo") == item.kind
-            }) {
-                return cover
-            }
+            if let cover = availableItems[item] { return cover }
         }
         return nil
     }
 
     private func availableCount(for album: CloudAlbum) -> Int {
-        album.items.filter { availableItems.contains($0) }.count
+        album.items.filter { availableItems[$0] != nil }.count
     }
 
     private func change(action: String, id: String? = nil, name: String? = nil) async {
@@ -152,6 +155,7 @@ struct CloudAlbumsView: View {
 
 struct CloudAlbumDetailView: View {
     @Environment(CloudConnection.self) private var connection
+    @Environment(CloudLibrary.self) private var library
     let album: CloudAlbum
     @State private var current: CloudAlbum?
     @State private var media: [CloudMedia] = []
@@ -163,8 +167,9 @@ struct CloudAlbumDetailView: View {
         ScrollView {
             if let error { Text(error).foregroundStyle(.red).padding() }
             LazyVGrid(columns: columns, spacing: 2) {
-                ForEach(albumMedia) { item in
-                    NavigationLink { CloudPhotoView(media: item, items: albumMedia) } label: {
+                let items = albumMedia
+                ForEach(items) { item in
+                    NavigationLink { CloudPhotoView(media: item, items: items) } label: {
                         CloudThumbnail(media: item)
                     }
                         .buttonStyle(.plain)
@@ -194,7 +199,7 @@ struct CloudAlbumDetailView: View {
                 .toolbar { Button("Готово") { selecting = false } }
             }
         }
-        .task { await load() }
+        .task(id: CloudLibrary.revision(for: connection)) { await load() }
     }
 
     private var albumMedia: [CloudMedia] {
@@ -206,14 +211,15 @@ struct CloudAlbumDetailView: View {
 
     private func load() async {
         do {
-            async let photos = connection.files(kind: "photo")
-            async let videos = connection.files(kind: "video")
-            let (photoFiles, videoFiles) = try await (photos, videos)
-            media = photoFiles.map { CloudMedia(file: $0, isVideo: false) }
-                + videoFiles.map { CloudMedia(file: $0, isVideo: true) }
+            media = try await library.primaryMedia(connection: connection)
             current = try await connection.albums().first { $0.id == album.id }
             error = nil
-        } catch { self.error = error.localizedDescription }
+        } catch is CancellationError {
+            return
+        } catch {
+            media = []
+            self.error = error.localizedDescription
+        }
     }
 
     private func change(_ action: String, media: CloudMedia) async {
