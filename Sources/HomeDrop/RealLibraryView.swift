@@ -582,8 +582,13 @@ struct SquareMediaFrame<Content: View>: View {
 
 struct PhoneOriginalView: View {
     let asset: PHAsset
+    let current: Bool
     @State private var image: UIImage?
     @State private var scale: CGFloat = 1
+    @State private var request: PHImageRequestID?
+    @State private var version = 0
+    @State private var loadedOriginal = false
+    @State private var failed = false
 
     var body: some View {
         Group {
@@ -594,21 +599,47 @@ struct PhoneOriginalView: View {
                     .scaleEffect(scale)
                     .gesture(MagnificationGesture().onChanged { scale = max(1, $0) })
                     .clipped()
+            } else if failed {
+                ContentUnavailableView("Не удалось открыть фото", systemImage: "photo")
             } else {
                 ProgressView("Загрузка фотографии")
             }
         }
-        .onAppear {
-            let options = PHImageRequestOptions()
-            options.isNetworkAccessAllowed = true
-            options.deliveryMode = .highQualityFormat
-            PHImageManager.default().requestImage(
-                for: asset,
-                targetSize: CGSize(width: 2400, height: 2400),
-                contentMode: .aspectFit,
-                options: options
-            ) { result, _ in
-                if let result { image = result }
+        .task(id: current) {
+            cancelRequest()
+            if !current { scale = 1 }
+            guard !loadedOriginal, current || image == nil else { return }
+            failed = false
+            loadPhoto()
+        }
+        .onDisappear { cancelRequest() }
+    }
+
+    private func cancelRequest() {
+        version += 1
+        if let request { PHImageManager.default().cancelImageRequest(request) }
+        request = nil
+    }
+
+    private func loadPhoto() {
+        let started = version
+        let pixels: CGFloat = current ? 2400 : 400
+        let options = PHImageRequestOptions()
+        options.isNetworkAccessAllowed = current
+        options.deliveryMode = .opportunistic
+        request = PHImageManager.default().requestImage(
+            for: asset, targetSize: CGSize(width: pixels, height: pixels),
+            contentMode: .aspectFit, options: options
+        ) { result, info in
+            let degraded = info?[PHImageResultIsDegradedKey] as? Bool == true
+            Task { @MainActor in
+                guard started == version, !loadedOriginal else { return }
+                if let result {
+                    image = result
+                    loadedOriginal = current && !degraded
+                } else if current && !degraded {
+                    failed = true
+                }
             }
         }
     }

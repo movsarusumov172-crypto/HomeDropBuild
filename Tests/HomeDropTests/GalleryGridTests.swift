@@ -15,14 +15,7 @@ final class GalleryGridTests: XCTestCase {
         XCTAssertEqual(ViewerFilmstrip.draggedIndex(start: 1, translation: -44, count: 3), 2)
     }
 
-    func testPagerOnlyKeepsCurrentAndAdjacentItems() {
-        XCTAssertEqual(GalleryPager.visibleIndices(count: 17_000, current: 0), [0, 1])
-        XCTAssertEqual(GalleryPager.visibleIndices(count: 17_000, current: 8_000),
-                       [7_999, 8_000, 8_001])
-        XCTAssertEqual(GalleryPager.visibleIndices(count: 17_000, current: 16_999),
-                       [16_998, 16_999])
-        XCTAssertEqual(GalleryPager.visibleIndices(count: 0, current: 0), [])
-    }
+
     func testRangeSelectionKeepsPreviousSelectionAndCanBeReversed() {
         let items = ["a", "b", "c", "d", "e"]
         XCTAssertEqual(

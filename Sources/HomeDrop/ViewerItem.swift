@@ -118,6 +118,24 @@ struct ViewerPreview: View {
     }
 }
 
+struct ViewerVideo: View {
+    let page: ViewerItem
+    let playback: GalleryPlayback
+
+    var body: some View {
+        if page.id != playback.selectedID {
+            ProgressView()
+        } else if let error = playback.error {
+            ContentUnavailableView(
+                "Не удалось открыть видео", systemImage: "video.slash", description: Text(error)
+            )
+        } else {
+            GalleryVideo(player: playback.player)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
 struct ViewerPhoto: View {
     let item: ViewerItem
     let current: Bool
@@ -131,7 +149,7 @@ struct ViewerPhoto: View {
         Group {
             switch item {
             case .phone(let asset):
-                PhoneOriginalView(asset: asset)
+                PhoneOriginalView(asset: asset, current: current)
             case .nas(let media):
                 Group {
                     if let image {
@@ -173,6 +191,8 @@ struct ViewerPhoto: View {
         }
         guard current, !loadedOriginal else { return }
         do {
+            // Avoid starting large transfers for every frame during a fast scrub.
+            try await Task.sleep(for: .milliseconds(100))
             let full = try await connection.thumbnail(for: media.file, maxPixels: 2400)
             try Task.checkCancellation()
             image = full

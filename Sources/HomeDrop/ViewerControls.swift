@@ -110,7 +110,7 @@ struct ViewerFilmstrip: View {
             .frame(width: geometry.size.width, height: 44)
             .clipped()
             .contentShape(Rectangle())
-            .simultaneousGesture(DragGesture(minimumDistance: 6)
+            .highPriorityGesture(DragGesture(minimumDistance: 6)
                 .onChanged { value in
                     let start = dragStart ?? index
                     dragStart = start

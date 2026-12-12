@@ -121,42 +121,24 @@ struct GalleryViewer: View {
     }
 
     private var pages: some View {
-        TabView(selection: $index) {
-            ForEach(GalleryPager.visibleIndices(count: collection.count, current: index),
-                    id: \.self) { position in
-                let page = collection[position]
-                Group {
-                    if page.isVideo {
-                        video(page)
-                    } else {
-                        ViewerPhoto(item: page, current: index == position)
-                    }
+        ViewerPager(count: collection.count, index: $index) { position in
+            let page = collection[position]
+            Group {
+                if page.isVideo {
+                    ViewerVideo(page: page, playback: playback)
+                } else {
+                    ViewerPhoto(item: page, current: index == position)
                 }
-                .brightness(position == index ? brightness : 0)
-                .contrast(position == index ? contrast : 1)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    withAnimation(.easeInOut(duration: 0.18)) { controlsVisible.toggle() }
-                }
-                .tag(position)
             }
-        }
-        .tabViewStyle(.page(indexDisplayMode: .never))
-    }
-
-    @ViewBuilder
-    private func video(_ page: ViewerItem) -> some View {
-        if page.id == playback.selectedID {
-            if let error = playback.error {
-                ContentUnavailableView("Не удалось открыть видео", systemImage: "video.slash",
-                                       description: Text(error))
-            } else {
-                GalleryVideo(player: playback.player)
-                    .allowsHitTesting(false)
+            .environment(connection)
+            .environment(\.colorScheme, .dark)
+            .brightness(position == index ? brightness : 0)
+            .contrast(position == index ? contrast : 1)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                withAnimation(.easeInOut(duration: 0.18)) { controlsVisible.toggle() }
             }
-        } else {
-            ProgressView()
         }
     }
 
