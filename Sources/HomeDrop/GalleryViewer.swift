@@ -7,6 +7,7 @@ struct GalleryViewer: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.safeAreaInsets) private var safeAreaInsets
     @Environment(CloudConnection.self) private var connection
     @Environment(MediaBackup.self) private var backup
     @State private var playback = GalleryPlayback()
@@ -141,6 +142,10 @@ struct GalleryViewer: View {
                         ViewerFilmstrip(collection: collection, index: $index)
                         actions
                     }
+                    // Страницы игнорируют безопасную зону: иначе верхние кнопки
+                    // уходят под чёлку, а нижние — под полоску Home.
+                    .padding(.top, safeAreaInsets.top + 4)
+                    .padding(.bottom, safeAreaInsets.bottom + 4)
                 }
             }
             .buttonStyle(.plain)
