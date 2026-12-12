@@ -1,6 +1,15 @@
 import SwiftUI
 import UIKit
 
+// Сравнение по count и index: SwiftUI пропускает updateUIViewController,
+// пока страницы не меняются, — drag-жест закрытия не пересоздаёт rootView
+// каждой страницы на каждом движении пальца.
+extension ViewerPager: Equatable {
+    static func == (lhs: ViewerPager, rhs: ViewerPager) -> Bool {
+        lhs.count == rhs.count && lhs.index == rhs.index
+    }
+}
+
 // The controller keeps its absolute index throughout a swipe, even when the
 // neighbouring controllers are created or released by UIKit.
 @MainActor
@@ -10,7 +19,6 @@ final class ViewerPage<Content: View>: UIHostingController<Content> {
     init(position: Int, content: Content) {
         self.position = position
         super.init(rootView: content)
-        safeAreaRegions = []
         view.backgroundColor = .black
     }
 

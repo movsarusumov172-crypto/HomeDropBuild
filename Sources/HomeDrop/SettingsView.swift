@@ -12,6 +12,7 @@ struct SettingsView: View {
     @Environment(AppLock.self) private var appLock
     @State private var address = ""
     @State private var fallbackAddress = ""
+    @State private var connecting = false
     @State private var deviceName = ""
     @State private var password = ""
     @State private var claimExisting = false
@@ -56,7 +57,20 @@ struct SettingsView: View {
                     connection.address = address
                     connection.fallbackAddress = fallbackAddress
                     UserDefaults.standard.set(fallbackAddress, forKey: "serverFallbackAddress")
-                    Task { await connection.connect() }
+                    connecting = true
+                    Task {
+                        await connection.connect()
+                        connecting = false
+                    }
+                }
+                .disabled(connecting)
+                if connecting {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text("Подключение…")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 SecureField("Пароль папки, если установлен", text: $password)
                     .focused($focusedField, equals: .password)
@@ -181,7 +195,6 @@ struct SettingsView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-            .disabled(backup.isRunning)
             Section("Внешний вид") {
                 Picker("Тема", selection: $appearance) {
                     Text("Системная").tag("system")

@@ -51,16 +51,27 @@ struct GalleryViewer: View {
     }
 
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            // Панель управления живёт внутри страниц пейджера: так кнопки получают
-            // касания надёжно, а при свайпе вниз уходят вместе с фото.
-            pages
-                .ignoresSafeArea()
-                .offset(y: max(0, dragDismiss))
-            if busy {
-                ProgressView().padding(16).viewerGlass()
+        // GeometryReader даёт реальные inset'ы чёлки и полоски Home: панели
+        // управления живут здесь, а не внутри страниц пейджера, которые
+        // растянуты на весь экран.
+        GeometryReader { screen in
+            ZStack {
+                Color.black.ignoresSafeArea()
+                pages
+                    .brightness(brightness)
+                    .contrast(contrast)
+                    .ignoresSafeArea()
+                if controlsVisible {
+                    controlsOverlay(topInset: screen.safeAreaInsets.top + 4,
+                                    bottomInset: screen.safeAreaInsets.bottom + 4)
+                }
+                if busy {
+                    ProgressView().padding(16).viewerGlass()
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // При свайпе вниз уходят вместе с фото.
+            .offset(y: max(0, dragDismiss))
         }
         .buttonStyle(.plain)
         .foregroundStyle(.white)
@@ -98,6 +109,7 @@ struct GalleryViewer: View {
             if scenePhase != .active { playback.pause() }
         }
         .onChange(of: index) { _, _ in
+            dragDismiss = 0
             adjusting = false
             brightness = 0
             contrast = 1
@@ -114,47 +126,21 @@ struct GalleryViewer: View {
     private var pages: some View {
         ViewerPager(count: collection.count, index: $index) { position in
             let page = collection[position]
-            ZStack {
-                Group {
-                    if page.isVideo {
-                        ViewerVideo(page: page, playback: playback)
-                    } else {
-                        ViewerPhoto(item: page, current: index == position)
-                    }
-                }
-                .brightness(position == index ? brightness : 0)
-                .contrast(position == index ? contrast : 1)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                if controlsVisible {
-                    // Страницы игнорируют безопасную зону: иначе верхние кнопки
-                    // уходят под чёлку, а нижние — под полоску Home.
-                    GeometryReader { screen in
-                        VStack(spacing: 0) {
-                            ViewerHeader(date: page.date) { menu }
-                            Spacer()
-                            if adjusting {
-                                ViewerAdjustments(brightness: $brightness, contrast: $contrast)
-                            }
-                            if page.isVideo {
-                                GalleryTransport(playback: playback)
-                                    .padding(.top, 8)
-                                    .padding(.bottom, 10)
-                            }
-                            ViewerFilmstrip(collection: collection, index: $index)
-                            actions
-                        }
-                        .padding(.top, screen.safeAreaInsets.top + 4)
-                        .padding(.bottom, screen.safeAreaInsets.bottom + 4)
-                    }
+            Group {
+                if page.isVideo {
+                    ViewerVideo(page: page, playback: playback)
+                } else {
+                    ViewerPhoto(item: page, current: index == position)
                 }
             }
+            // Фото растянуто на весь экран, включая зоны под чёлкой и полоской Home.
+            .ignoresSafeArea()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .buttonStyle(.plain)
             .foregroundStyle(.white)
             .tint(.white)
             .environment(connection)
             .environment(\.colorScheme, .dark)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
             .onTapGesture {
                 withAnimation(.easeInOut(duration: 0.18)) { controlsVisible.toggle() }
@@ -165,15 +151,39 @@ struct GalleryViewer: View {
         }
     }
 
+    @ViewBuilder
+    private func controlsOverlay(topInset: CGFloat, bottomInset: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            ViewerHeader(date: item.date) { menu }
+            Spacer()
+            if adjusting {
+                ViewerAdjustments(brightness: $brightness, contrast: $contrast)
+            }
+            if item.isVideo {
+                GalleryTransport(playback: playback)
+                    .padding(.top, 8)
+                    .padding(.bottom, 10)
+            }
+            ViewerFilmstrip(collection: collection, index: $index)
+            actions
+        }
+        .padding(.top, topInset)
+        .padding(.bottom, bottomInset)
+    }
+
     // Свайп вниз закрывает просмотр; короткий или прерванный жест возвращает фото назад.
+    // Жест считается вертикальным только когда тянем сильнее по вертикали,
+    // чем по горизонтали, — иначе диагональный свайп дёргает и страницу, и закрытие.
     private var dismissDrag: some Gesture {
         DragGesture(minimumDistance: 12)
             .onChanged { value in
-                dragDismiss = max(0, value.translation.height)
+                let vertical = abs(value.translation.height) > abs(value.translation.width)
+                dragDismiss = vertical ? max(0, value.translation.height) : 0
             }
             .onEnded { value in
+                let vertical = abs(value.translation.height) > abs(value.translation.width)
                 let distance = max(value.translation.height, value.predictedEndTranslation.height)
-                if distance > Self.dismissDragDistance {
+                if vertical && distance > Self.dismissDragDistance {
                     dismiss()
                 } else {
                     withAnimation(.interactiveSpring()) { dragDismiss = 0 }
