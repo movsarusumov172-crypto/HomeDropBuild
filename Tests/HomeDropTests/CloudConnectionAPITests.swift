@@ -76,6 +76,11 @@ private final class FakeServer: URLProtocol {
             responseBody = "{}"
         }
         var headers: [String: String] = [:]
+        if request.value(forHTTPHeaderField: "X-HomeDrop-Preview") == "memory",
+           request.url?.query == "thumbnail=1" {
+            headers["X-HomeDrop-Thumbnail"] = "1"
+            headers["X-HomeDrop-Preview"] = "memory"
+        }
         if let cacheControl = Self.cacheControl { headers["Cache-Control"] = cacheControl }
         if let lastModified = Self.lastModified { headers["Last-Modified"] = lastModified }
         let notModified = Self.cacheControl == "private, no-cache"
@@ -405,6 +410,40 @@ final class CloudConnectionAPITests: XCTestCase {
             FakeServer.requests.last?.value(forHTTPHeaderField: "If-Modified-Since"),
             FakeServer.lastModified
         )
+    }
+
+    func testGalleryReusesProtectedPreviewWithinAnOpenSpaceOnly() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FakeServer.self]
+        let session = URLSession(configuration: configuration)
+        defer {
+            session.invalidateAndCancel()
+            FakeServer.cacheControl = nil
+        }
+        FakeServer.requests = []
+        FakeServer.cacheControl = "no-store"
+        FakeServer.imageData = UIGraphicsImageRenderer(size: CGSize(width: 20, height: 20))
+            .pngData { context in context.fill(CGRect(x: 0, y: 0, width: 20, height: 20)) }
+        let connection = CloudConnection(session: session, uploadSession: session)
+        connection.address = "http://example.test:8090"
+        connection.deviceName = "First"
+        connection.isConnected = true
+        let file = CloudFile(
+            name: "sample.png", size: 20, modifiedAtMs: 1, url: "/media/photo/sample.png"
+        )
+        _ = try await connection.thumbnail(for: file)
+        _ = try await connection.thumbnail(for: file)
+        XCTAssertEqual(FakeServer.requests.count, 1)
+        connection.clearThumbnails()
+        _ = try await connection.thumbnail(for: file)
+        XCTAssertEqual(FakeServer.requests.count, 2)
+        connection.deviceName = "Second"
+        _ = try await connection.thumbnail(for: file)
+        XCTAssertEqual(FakeServer.requests.count, 3)
+        _ = try await connection.thumbnail(for: file, maxPixels: 2400)
+        _ = try await connection.thumbnail(for: file, maxPixels: 2400)
+        XCTAssertEqual(FakeServer.requests.count, 5)
+        XCTAssertNil(FakeServer.requests.last?.value(forHTTPHeaderField: "X-HomeDrop-Preview"))
     }
 
     func testThumbnailRetriesWhenServerIsBusy() async throws {

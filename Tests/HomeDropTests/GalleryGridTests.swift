@@ -3,6 +3,18 @@ import XCTest
 @testable import HomeDrop
 
 final class GalleryGridTests: XCTestCase {
+    @MainActor
+    func testFilmstripStaysInBoundsAndLoadsOnlyVisibleNeighbours() {
+        let count = 17_000
+        let middle = ViewerFilmstrip.range(count: count, index: 8_000, width: 390)
+        XCTAssertTrue(middle.contains(8_000))
+        XCTAssertLessThan(middle.count, 24)
+        XCTAssertEqual(ViewerFilmstrip.range(count: 0, index: 0, width: 390), 0..<0)
+        XCTAssertEqual(ViewerFilmstrip.range(count: 2, index: 1, width: 390), 0..<2)
+        XCTAssertEqual(ViewerFilmstrip.draggedIndex(start: 0, translation: 44, count: count), 0)
+        XCTAssertEqual(ViewerFilmstrip.draggedIndex(start: 1, translation: -44, count: 3), 2)
+    }
+
     func testPagerOnlyKeepsCurrentAndAdjacentItems() {
         XCTAssertEqual(GalleryPager.visibleIndices(count: 17_000, current: 0), [0, 1])
         XCTAssertEqual(GalleryPager.visibleIndices(count: 17_000, current: 8_000),

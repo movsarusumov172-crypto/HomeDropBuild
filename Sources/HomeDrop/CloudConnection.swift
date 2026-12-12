@@ -167,7 +167,7 @@ final class CloudConnection {
     private let maximumOfflineCopies = 10_000
     private let session: URLSession
     private let uploadSession: URLSession
-    private let thumbnails = CloudThumbnails()
+    @ObservationIgnored private var thumbnails = CloudThumbnails()
     private let useBackgroundUploads: Bool
 
     init(session: URLSession = .shared, uploadSession: URLSession? = nil) {
@@ -188,7 +188,7 @@ final class CloudConnection {
         didSet {
             if address != oldValue {
                 supportsThumbnails = false
-                Task { await thumbnails.clear() }
+                clearThumbnails()
                 isConnected = false
                 deviceName = ""
                 needsUnlock = false
@@ -196,12 +196,18 @@ final class CloudConnection {
             }
         }
     }
-    var deviceName = ""
+    var deviceName = "" {
+        didSet { if deviceName != oldValue { clearThumbnails() } }
+    }
     var errorMessage: String?
-    var isConnected = false
+    var isConnected = false {
+        didSet { if !isConnected && oldValue { clearThumbnails() } }
+    }
     var needsUnlock = false
     var folderHasPassword = false
-    var linkedRevision = 0
+    var linkedRevision = 0 {
+        didSet { clearThumbnails() }
+    }
     var mediaRevision = 0
     private(set) var galleryRevision = 0
     private var supportsThumbnails = false
@@ -332,6 +338,7 @@ final class CloudConnection {
         guard response.isLocked else {
             throw ConnectionError.server("Сервер не установил пароль пространства")
         }
+        clearThumbnails()
         await connect()
         guard isConnected else {
             throw ConnectionError.server(errorMessage ?? "Не удалось подключиться к пространству")
@@ -468,10 +475,14 @@ final class CloudConnection {
         for file: CloudFile, maxPixels: Int = 400, fallbackToOriginal: Bool = true
     ) async throws -> UIImage {
         guard let url = mediaURL(for: file) else { throw ConnectionError.invalidAddress }
-        return try await thumbnails.photo(
+        let current = thumbnails
+        let image = try await current.photo(
             url: url, file: file, session: session, scope: deviceName, maxPixels: maxPixels,
-            fallbackToOriginal: fallbackToOriginal, supportsThumbnails: supportsThumbnails
+            fallbackToOriginal: fallbackToOriginal, supportsThumbnails: supportsThumbnails,
+            allowPreview: isConnected && maxPixels == 400
         )
+        guard current === thumbnails else { throw CancellationError() }
+        return image
     }
 
     func videoThumbnail(url: URL) async throws -> (UIImage, TimeInterval?) {
@@ -483,8 +494,10 @@ final class CloudConnection {
         return try await thumbnails.videoDuration(url: url, file: file, scope: deviceName)
     }
 
-    func clearThumbnails() async {
-        await thumbnails.clear()
+    func clearThumbnails() {
+        let previous = thumbnails
+        thumbnails = CloudThumbnails()
+        Task { await previous.clear() }
     }
 
     func saveToPhotoLibrary(_ file: CloudFile, isVideo: Bool) async throws {
@@ -791,6 +804,7 @@ final class CloudConnection {
             throw ConnectionError.server("Сервер вернул неизвестный ответ")
         }
         guard (200..<300).contains(http.statusCode) else {
+            if [401, 403, 423].contains(http.statusCode) { clearThumbnails() }
             let message = (try? JSONDecoder().decode(ServerError.self, from: data).error)
                 ?? "Ошибка сервера: \(http.statusCode)"
             throw ConnectionError.server(message)

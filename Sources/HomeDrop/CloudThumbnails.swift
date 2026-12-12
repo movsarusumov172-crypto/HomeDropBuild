@@ -8,13 +8,29 @@ enum ThumbnailError: Error {
 }
 
 actor CloudThumbnails {
+    // Keep compressed previews when iOS evicts the larger decoded bitmaps.
+    private final class Preview {
+        let created = ContinuousClock.now
+        let data: Data
+        var duration: TimeInterval?
+
+        init(data: Data) { self.data = data }
+    }
+
+    private let previews = NSCache<NSString, Preview>()
+    private var generation = 0
     private final class CachedImage {
+        let created: ContinuousClock.Instant
         let image: UIImage
         let lastModified: String?
         let requiresRevalidation: Bool
         var duration: TimeInterval?
 
-        init(image: UIImage, lastModified: String?, requiresRevalidation: Bool) {
+        init(
+            image: UIImage, lastModified: String?, requiresRevalidation: Bool,
+            created: ContinuousClock.Instant = .now
+        ) {
+            self.created = created
             self.image = image
             self.lastModified = lastModified
             self.requiresRevalidation = requiresRevalidation
@@ -34,23 +50,51 @@ actor CloudThumbnails {
     init() {
         cache.totalCostLimit = 48 * 1024 * 1024
         cache.countLimit = 200
+        previews.totalCostLimit = 64 * 1024 * 1024
+        previews.countLimit = 4_000
     }
 
-    func clear() { cache.removeAllObjects() }
+    func clear() {
+        generation += 1
+        previews.removeAllObjects()
+        cache.removeAllObjects()
+    }
+
+    private func readyImage(_ key: NSString) -> UIImage? {
+        // Recheck with the NAS before its ten-minute idle unlock expires.
+        let cutoff = ContinuousClock.now - .seconds(540)
+        if let entry = cache.object(forKey: key), !entry.requiresRevalidation,
+           entry.created > cutoff {
+            return entry.image
+        }
+        guard let preview = previews.object(forKey: key), preview.created > cutoff,
+              let image = UIImage(data: preview.data)?.preparingForDisplay() else { return nil }
+        remember(image, key: key, created: preview.created)
+        return image
+    }
+
+    private func remember(_ image: UIImage, key: NSString, created: ContinuousClock.Instant) {
+        guard let bitmap = image.cgImage else { return }
+        let entry = CachedImage(
+            image: image, lastModified: nil, requiresRevalidation: false, created: created
+        )
+        cache.setObject(entry, forKey: key, cost: bitmap.bytesPerRow * bitmap.height)
+    }
 
     func photo(
         url: URL, file: CloudFile, session: URLSession, scope: String, maxPixels: Int,
-        fallbackToOriginal: Bool, supportsThumbnails: Bool
+        fallbackToOriginal: Bool, supportsThumbnails: Bool, allowPreview: Bool
     ) async throws -> UIImage {
         let key = "\(scope)|\(url.absoluteString)|\(file.size)|\(file.modifiedAtMs)|\(maxPixels)"
-        if let cached = cache.object(forKey: key as NSString), !cached.requiresRevalidation {
-            return cached.image
-        }
+        let started = generation
+        try Task.checkCancellation()
+        if let image = readyImage(key as NSString) { return image }
         try await acquire()
         defer { release() }
         try Task.checkCancellation()
+        guard generation == started else { throw CancellationError() }
+        if let image = readyImage(key as NSString) { return image }
         let cached = cache.object(forKey: key as NSString)
-        if let cached, !cached.requiresRevalidation { return cached.image }
         var target = url
         if maxPixels <= 400, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
             var items = components.queryItems ?? []
@@ -60,6 +104,9 @@ actor CloudThumbnails {
             target = thumbnailURL
         }
         var request = URLRequest(url: target, cachePolicy: .reloadIgnoringLocalCacheData)
+        if allowPreview && target != url {
+            request.setValue("memory", forHTTPHeaderField: "X-HomeDrop-Preview")
+        }
         if !supportsThumbnails && !fallbackToOriginal && target != url {
             var probe = request
             probe.httpMethod = "HEAD"
@@ -88,6 +135,7 @@ actor CloudThumbnails {
             (download, response) = try await self.download(session: session, request: request)
         }
         defer { removeTemporaryFile(download) }
+        guard started == generation else { throw CancellationError() }
         guard let http = response as? HTTPURLResponse else {
             throw ConnectionError.server("Сервер вернул неизвестный ответ")
         }
@@ -96,6 +144,7 @@ actor CloudThumbnails {
             return cached.image
         }
         guard (200..<300).contains(http.statusCode) else {
+            if [401, 403, 423].contains(http.statusCode) { clear() }
             cache.removeObject(forKey: key as NSString)
             throw ConnectionError.server("Не удалось загрузить изображение: HTTP \(http.statusCode)")
         }
@@ -115,6 +164,15 @@ actor CloudThumbnails {
         else { throw ConnectionError.server("Не удалось создать миниатюру изображения") }
         try Task.checkCancellation()
         let image = UIImage(cgImage: decoded)
+        if allowPreview, target != url,
+           http.value(forHTTPHeaderField: "X-HomeDrop-Thumbnail") == "1",
+           http.value(forHTTPHeaderField: "X-HomeDrop-Preview") == "memory" {
+            let bytes = try Data(contentsOf: download)
+            let preview = Preview(data: bytes)
+            remember(image, key: key as NSString, created: preview.created)
+            previews.setObject(preview, forKey: key as NSString, cost: bytes.count)
+            return image
+        }
         let lastModified = http.value(forHTTPHeaderField: "Last-Modified")
         let needsValidation = policy.contains("no-cache")
         if !policy.contains("no-store") && (!needsValidation || lastModified != nil) {
@@ -145,13 +203,15 @@ actor CloudThumbnails {
     func videoDuration(url: URL, file: CloudFile, scope: String) async throws -> TimeInterval? {
         let key = "\(scope)|\(url.absoluteString)|\(file.size)|\(file.modifiedAtMs)|400"
         let entry = cache.object(forKey: key as NSString)
-        if let duration = entry?.duration { return duration }
+        let preview = previews.object(forKey: key as NSString)
+        if let duration = entry?.duration ?? preview?.duration { return duration }
         try await acquire()
         defer { release() }
-        if let duration = entry?.duration { return duration }
+        if let duration = entry?.duration ?? preview?.duration { return duration }
         let duration = try await AVURLAsset(url: url).load(.duration).seconds
         guard duration.isFinite && duration >= 0 else { return nil }
         entry?.duration = duration
+        preview?.duration = duration
         return duration
     }
 

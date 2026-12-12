@@ -169,7 +169,9 @@ struct CloudAlbumDetailView: View {
             LazyVGrid(columns: columns, spacing: 2) {
                 let items = albumMedia
                 ForEach(items) { item in
-                    NavigationLink { CloudPhotoView(media: item, items: items) } label: {
+                    NavigationLink {
+                        GalleryViewer(collection: .nas(items), initial: .nas(item))
+                    } label: {
                         CloudThumbnail(media: item)
                     }
                         .buttonStyle(.plain)
