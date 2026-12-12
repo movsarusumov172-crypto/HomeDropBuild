@@ -38,6 +38,15 @@
                ReferencedContainer = "container:HomeDrop.xcodeproj">
             </BuildableReference>
          </TestableReference>
+         <TestableReference skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "B10000000000000000000011"
+               BuildableName = "HomeDropUITests.xctest"
+               BlueprintName = "HomeDropUITests"
+               ReferencedContainer = "container:HomeDrop.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
    </TestAction>
    <LaunchAction

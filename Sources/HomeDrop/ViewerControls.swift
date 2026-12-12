@@ -26,16 +26,18 @@ extension View {
 
 struct ViewerHeader<Actions: View>: View {
     let date: Date?
+    let onBack: () -> Void
     @ViewBuilder let actions: () -> Actions
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         HStack {
-            Button { dismiss() } label: {
+            Button(action: onBack) {
                 Image(systemName: "chevron.left").font(.title3.weight(.semibold))
                     .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel("Назад")
+            .accessibilityIdentifier("viewer.back")
             .viewerGlass(interactive: true)
             Spacer()
             if let date {
@@ -49,14 +51,18 @@ struct ViewerHeader<Actions: View>: View {
                 .minimumScaleFactor(0.7)
                 .frame(minWidth: 134, minHeight: 44)
                 .padding(.horizontal, 12)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("viewer.date")
                 .viewerGlass()
             }
             Spacer()
             Menu(content: actions) {
                 Image(systemName: "ellipsis").font(.title3.bold())
                     .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel("Ещё")
+            .accessibilityIdentifier("viewer.menu")
             .viewerGlass(interactive: true)
         }
         .padding(.horizontal, 18)

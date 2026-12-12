@@ -12,6 +12,7 @@ struct GalleryViewer: View {
     @State private var playback = GalleryPlayback()
     @State private var index: Int
     @State private var controlsVisible = true
+    @State private var photoTapArea = CGRect.zero
     @State private var dragDismiss: CGFloat = 0
     @State private var showingInfo = false
     @State private var showingAlbum = false
@@ -57,6 +58,11 @@ struct GalleryViewer: View {
                 .brightness(brightness)
                 .contrast(contrast)
                 .ignoresSafeArea()
+                .contentShape(Rectangle())
+                .onTapGesture(coordinateSpace: .global) { point in
+                    guard !controlsVisible || photoTapArea.contains(point) else { return }
+                    withAnimation(.easeInOut(duration: 0.18)) { controlsVisible.toggle() }
+                }
             // Only the media extends behind the notch and home indicator.
             if controlsVisible { controlsOverlay }
             if busy { ProgressView().padding(16).viewerGlass() }
@@ -136,17 +142,19 @@ struct GalleryViewer: View {
             .tint(.white)
             .environment(connection)
             .environment(\.colorScheme, .dark)
-            .contentShape(Rectangle())
-            .onTapGesture {
-                withAnimation(.easeInOut(duration: 0.18)) { controlsVisible.toggle() }
-            }
         }
     }
 
     private var controlsOverlay: some View {
         VStack(spacing: 0) {
-            ViewerHeader(date: item.date) { menu }
-            Spacer()
+            ViewerHeader(date: item.date, onBack: { dismiss() }) { menu }
+            // Measure the gap in the same coordinate space as the pager, outside its pages.
+            Spacer(minLength: 0)
+                .frame(maxWidth: .infinity)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                    photoTapArea = $0
+                }
+                .allowsHitTesting(false)
             if adjusting {
                 ViewerAdjustments(brightness: $brightness, contrast: $contrast)
             }
@@ -248,6 +256,7 @@ struct GalleryViewer: View {
                         .foregroundStyle(adjusting ? Color.yellow : Color.white)
                 }
                 .accessibilityLabel("Настроить отображение")
+                .accessibilityIdentifier("viewer.adjust")
             }
             .padding(.horizontal, 4)
             .viewerGlass()

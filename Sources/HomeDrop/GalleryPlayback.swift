@@ -152,6 +152,7 @@ struct GalleryTransport: View {
             Button(action: playback.toggle) {
                 Image(systemName: playback.playing ? "pause.fill" : "play.fill")
                     .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel(playback.playing ? "Пауза" : "Воспроизвести")
             GeometryReader { geometry in
@@ -186,6 +187,7 @@ struct GalleryTransport: View {
             Button { playback.muted.toggle() } label: {
                 Image(systemName: playback.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
                     .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel(playback.muted ? "Включить звук" : "Выключить звук")
         }

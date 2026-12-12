@@ -239,6 +239,7 @@ struct PhoneLibraryView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("library.phoneAsset")
         .contextMenu {
             if !selecting {
                 Button("Выбрать", systemImage: "checkmark.circle") {

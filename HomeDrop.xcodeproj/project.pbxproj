@@ -17,12 +17,24 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		B10000000000000000000005 /* HomeDropUITests.xctest */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.cfbundle;
+			includeInIndex = 0;
+			path = HomeDropUITests.xctest;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
 		A10000000000000000000004 /* HomeDrop.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = HomeDrop.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000005 /* HomeDropTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = HomeDropTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1000000000000000000000A /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
+		B10000000000000000000007 /* HomeDropUITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Tests/HomeDropUITests;
+			sourceTree = "<group>";
+		};
 		A10000000000000000000006 /* HomeDrop */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = Sources/HomeDrop;
@@ -58,6 +70,7 @@
 			children = (
 				A10000000000000000000006 /* HomeDrop */,
 				A10000000000000000000007 /* HomeDropTests */,
+				B10000000000000000000007 /* HomeDropUITests */,
 				A10000000000000000000009 /* Config */,
 				A10000000000000000000003 /* Products */,
 			);
@@ -68,6 +81,7 @@
 			children = (
 				A10000000000000000000004 /* HomeDrop.app */,
 				A10000000000000000000005 /* HomeDropTests.xctest */,
+				B10000000000000000000005 /* HomeDropUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -83,6 +97,24 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		B10000000000000000000011 /* HomeDropUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B10000000000000000000022;
+			buildPhases = (
+				B10000000000000000000015 /* Sources */,
+			);
+			buildRules = ();
+			dependencies = (
+				B10000000000000000000019 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				B10000000000000000000007 /* HomeDropUITests */,
+			);
+			name = HomeDropUITests;
+			productName = HomeDropUITests;
+			productReference = B10000000000000000000005 /* HomeDropUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 		A10000000000000000000010 /* HomeDrop */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = A10000000000000000000021 /* Build configuration list for PBXNativeTarget "HomeDrop" */;
@@ -138,6 +170,9 @@
 				LastSwiftUpdateCheck = 1640;
 				LastUpgradeCheck = 1640;
 				TargetAttributes = {
+					B10000000000000000000011 = {
+						TestTargetID = A10000000000000000000010;
+					};
 					A10000000000000000000010 = {
 						CreatedOnToolsVersion = 16.4;
 					};
@@ -163,6 +198,7 @@
 			targets = (
 				A10000000000000000000010 /* HomeDrop */,
 				A10000000000000000000011 /* HomeDropTests */,
+				B10000000000000000000011 /* HomeDropUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -185,6 +221,12 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		B10000000000000000000015 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		A10000000000000000000012 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -202,6 +244,11 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		B10000000000000000000019 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A10000000000000000000010 /* HomeDrop */;
+			targetProxy = A10000000000000000000018 /* PBXContainerItemProxy */;
+		};
 		A10000000000000000000019 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = A10000000000000000000010 /* HomeDrop */;
@@ -210,6 +257,30 @@
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
+		B10000000000000000000027 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = com.homedrop.personal.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = HomeDrop;
+			};
+			name = Debug;
+		};
+		B10000000000000000000028 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = com.homedrop.personal.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = HomeDrop;
+			};
+			name = Release;
+		};
 		A10000000000000000000023 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -358,6 +429,15 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		B10000000000000000000022 /* HomeDropUITests */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B10000000000000000000027 /* Debug */,
+				B10000000000000000000028 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		A10000000000000000000020 /* Build configuration list for PBXProject "HomeDrop" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (

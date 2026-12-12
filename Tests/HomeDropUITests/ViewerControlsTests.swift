@@ -1,0 +1,40 @@
+import XCTest
+
+final class ViewerControlsTests: XCTestCase {
+    @MainActor
+    func testViewerButtonsDoNotTogglePhotoControls() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-serverAddress", "http://127.0.0.1:8090",
+            "-serverFallbackAddress", "http://127.0.0.1:8090"
+        ]
+        app.launch()
+        let phone = app.buttons["Телефон"]
+        XCTAssertTrue(phone.waitForExistence(timeout: 10))
+        phone.tap()
+        let tile = app.buttons.matching(identifier: "library.phoneAsset").firstMatch
+        XCTAssertTrue(tile.waitForExistence(timeout: 10))
+        tile.tap()
+        let back = app.buttons["viewer.back"]
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        center.tap()
+        XCTAssertTrue(back.waitForNonExistence(timeout: 3))
+        center.tap()
+        XCTAssertTrue(back.waitForExistence(timeout: 3))
+
+        let adjust = app.buttons["viewer.adjust"]
+        adjust.tap()
+        XCTAssertTrue(app.staticTexts["Только для просмотра"].waitForExistence(timeout: 3))
+        adjust.tap()
+        app.buttons["viewer.menu"].tap()
+        XCTAssertTrue(app.buttons["Добавить в альбом"].waitForExistence(timeout: 3))
+        center.tap()
+
+        // Tap inside the glass but clear of the actual chevron glyph.
+        back.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.5)).tap()
+        XCTAssertTrue(tile.waitForExistence(timeout: 5))
+        XCTAssertFalse(back.exists)
+    }
+}
