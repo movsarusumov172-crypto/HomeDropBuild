@@ -2,6 +2,9 @@ import Photos
 import SwiftUI
 
 struct GalleryViewer: View {
+    // Сколько нужно тянуть вниз, чтобы закрыть просмотр, иначе контент пружинит назад.
+    private static let dismissDragDistance: CGFloat = 100
+
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @Environment(CloudConnection.self) private var connection
@@ -9,6 +12,7 @@ struct GalleryViewer: View {
     @State private var playback = GalleryPlayback()
     @State private var index: Int
     @State private var controlsVisible = true
+    @State private var dragDismiss: CGFloat = 0
     @State private var showingInfo = false
     @State private var showingAlbum = false
     @State private var confirmingDelete = false
@@ -49,24 +53,11 @@ struct GalleryViewer: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            pages.ignoresSafeArea()
-            if controlsVisible {
-                VStack(spacing: 0) {
-                    ViewerHeader(date: item.date) { menu }
-                    Spacer()
-                    if adjusting {
-                        ViewerAdjustments(brightness: $brightness, contrast: $contrast)
-                    }
-                    if item.isVideo {
-                        GalleryTransport(playback: playback)
-                            .padding(.top, 8)
-                            .padding(.bottom, 10)
-                    }
-                    ViewerFilmstrip(collection: collection, index: $index)
-                    actions
-                }
-                .transition(.opacity)
-            }
+            // Панель управления живёт внутри страниц пейджера: так кнопки получают
+            // касания надёжно, а при свайпе вниз уходят вместе с фото.
+            pages
+                .ignoresSafeArea()
+                .offset(y: max(0, dragDismiss))
             if busy {
                 ProgressView().padding(16).viewerGlass()
             }
@@ -123,23 +114,65 @@ struct GalleryViewer: View {
     private var pages: some View {
         ViewerPager(count: collection.count, index: $index) { position in
             let page = collection[position]
-            Group {
-                if page.isVideo {
-                    ViewerVideo(page: page, playback: playback)
-                } else {
-                    ViewerPhoto(item: page, current: index == position)
+            ZStack {
+                Group {
+                    if page.isVideo {
+                        ViewerVideo(page: page, playback: playback)
+                    } else {
+                        ViewerPhoto(item: page, current: index == position)
+                    }
+                }
+                .brightness(position == index ? brightness : 0)
+                .contrast(position == index ? contrast : 1)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                if controlsVisible {
+                    VStack(spacing: 0) {
+                        ViewerHeader(date: page.date) { menu }
+                        Spacer()
+                        if adjusting {
+                            ViewerAdjustments(brightness: $brightness, contrast: $contrast)
+                        }
+                        if page.isVideo {
+                            GalleryTransport(playback: playback)
+                                .padding(.top, 8)
+                                .padding(.bottom, 10)
+                        }
+                        ViewerFilmstrip(collection: collection, index: $index)
+                        actions
+                    }
                 }
             }
+            .buttonStyle(.plain)
+            .foregroundStyle(.white)
+            .tint(.white)
             .environment(connection)
             .environment(\.colorScheme, .dark)
-            .brightness(position == index ? brightness : 0)
-            .contrast(position == index ? contrast : 1)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
             .onTapGesture {
                 withAnimation(.easeInOut(duration: 0.18)) { controlsVisible.toggle() }
             }
+            // Одновременный жест: горизонтальный свайп листает страницы,
+            // вертикальный — тянет контент вниз и закрывает просмотр.
+            .simultaneousGesture(dismissDrag)
         }
+    }
+
+    // Свайп вниз закрывает просмотр; короткий или прерванный жест возвращает фото назад.
+    private var dismissDrag: some Gesture {
+        DragGesture(minimumDistance: 12)
+            .onChanged { value in
+                dragDismiss = max(0, value.translation.height)
+            }
+            .onEnded { value in
+                let distance = max(value.translation.height, value.predictedEndTranslation.height)
+                if distance > Self.dismissDragDistance {
+                    dismiss()
+                } else {
+                    withAnimation(.interactiveSpring()) { dragDismiss = 0 }
+                }
+            }
     }
 
     @ViewBuilder

@@ -182,7 +182,7 @@ struct PhoneLibraryView: View {
             await reloadAssets()
         }
         .task(id: "\(search):\(assets.count)") { await searchAssets() }
-        .navigationDestination(item: $openedAsset) { item in
+        .fullScreenCover(item: $openedAsset, onDismiss: { openedAsset = nil }) { item in
             GalleryViewer(collection: .phone(item.assets), initial: .phone(item.asset))
         }
         .sheet(item: $share, onDismiss: clearShare) { item in
@@ -821,7 +821,7 @@ struct CloudLibraryView: View {
             library.startIfNeeded(connection: connection)
             updateSearchResults()
         }
-        .navigationDestination(item: $openedMedia) { item in
+        .fullScreenCover(item: $openedMedia, onDismiss: { openedMedia = nil }) { item in
             GalleryViewer(collection: .nas(item.items), initial: .nas(item.media))
         }
         .sheet(item: $share, onDismiss: clearShare) { item in

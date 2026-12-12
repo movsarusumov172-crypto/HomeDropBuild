@@ -30,6 +30,9 @@ struct ViewerPager<Content: View>: UIViewControllerRepresentable {
             transitionStyle: .scroll, navigationOrientation: .horizontal
         )
         controller.view.backgroundColor = .black
+        // Пан горизонтального свайпа не должен отменять касания на страницах:
+        // иначе вертикальный свайп «закрыть» обрывается на первых пикселях жеста.
+        (controller.view as? UIScrollView)?.panGestureRecognizer.cancelsTouchesInView = false
         controller.dataSource = context.coordinator
         controller.delegate = context.coordinator
         context.coordinator.update(controller, from: self)
