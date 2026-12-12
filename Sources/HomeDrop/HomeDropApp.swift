@@ -62,6 +62,7 @@ struct HomeDropApp: App {
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .background {
                         appLock.lock()
+                        PhonePreviews.shared.clear()
                         connection.clearThumbnails()
                     }
                     guard phase == .active else { return }

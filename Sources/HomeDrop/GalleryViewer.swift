@@ -21,17 +21,17 @@ struct GalleryViewer: View {
     @State private var favorites = Set<CloudAlbumItem>()
     @State private var share: GalleryShare?
     @State private var shareDirectory: URL?
-    let collection: ViewerCollection
+    @State private var collection: ViewerCollection
 
     init(collection: ViewerCollection, initial: ViewerItem) {
         if let position = collection.index(of: initial.id) {
-            self.collection = collection
+            _collection = State(initialValue: collection)
             _index = State(initialValue: position)
         } else {
             // An album may change while its navigation link is opening.
             switch initial {
-            case .nas(let file): self.collection = .nas([file])
-            case .phone(let asset): self.collection = .phone([asset])
+            case .nas(let file): _collection = State(initialValue: .nas([file]))
+            case .phone(let asset): _collection = State(initialValue: .phone([asset]))
             }
             _index = State(initialValue: 0)
         }
@@ -97,7 +97,14 @@ struct GalleryViewer: View {
         .task { await loadFavorites() }
         .task(id: index) {
             guard !Task.isCancelled else { return }
+            if item.isVideo {
+                // Skip intermediate videos while the user scrubs the filmstrip.
+                playback.close()
+                do { try await Task.sleep(for: .milliseconds(90)) }
+                catch { return }
+            }
             playback.open(item, connection: connection)
+            if scenePhase != .active { playback.pause() }
         }
         .onChange(of: index) { _, _ in
             adjusting = false

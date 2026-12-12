@@ -125,6 +125,7 @@ struct ViewerPhoto: View {
     @State private var image: UIImage?
     @State private var failure: String?
     @State private var scale: CGFloat = 1
+    @State private var loadedOriginal = false
 
     var body: some View {
         Group {
@@ -136,6 +137,11 @@ struct ViewerPhoto: View {
                     if let image {
                         Image(uiImage: image).resizable().scaledToFit()
                             .scaleEffect(scale)
+                            .overlay(alignment: .bottom) {
+                                if let failure {
+                                    Text(failure).font(.caption).padding(10).viewerGlass()
+                                }
+                            }
                             .gesture(MagnificationGesture().onChanged {
                                 scale = min(6, max(1, $0))
                             })
@@ -165,11 +171,12 @@ struct ViewerPhoto: View {
             if Task.isCancelled { return }
             if !current { failure = "Предпросмотр недоступен" }
         }
-        guard current else { return }
+        guard current, !loadedOriginal else { return }
         do {
             let full = try await connection.thumbnail(for: media.file, maxPixels: 2400)
             try Task.checkCancellation()
             image = full
+            loadedOriginal = true
         } catch {
             if !Task.isCancelled { failure = "Не удалось открыть оригинал" }
         }

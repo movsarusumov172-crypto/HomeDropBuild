@@ -20,11 +20,15 @@ final class GalleryPlayback {
     @ObservationIgnored private var observer: Any?
     @ObservationIgnored private var photoRequest: PHImageRequestID?
     @ObservationIgnored private var statusObservation: NSKeyValueObservation?
+    @ObservationIgnored private var shouldAutoplay = false
+    @ObservationIgnored private var selectionVersion = 0
 
     func open(_ item: ViewerItem, connection: CloudConnection) {
         close()
         guard item.isVideo else { return }
         selectedID = item.id
+        shouldAutoplay = true
+        let version = selectionVersion
         switch item {
         case .nas(let media):
             guard let url = connection.mediaURL(for: media.file) else {
@@ -39,7 +43,7 @@ final class GalleryPlayback {
                 forVideo: asset, options: options
             ) { [weak self] result, _ in
                 Task { @MainActor in
-                    guard let self, self.selectedID == item.id else { return }
+                    guard let self, self.selectionVersion == version else { return }
                     self.photoRequest = nil
                     if let result { self.start(result) }
                     else { self.error = "Не удалось получить видео из медиатеки" }
@@ -74,7 +78,7 @@ final class GalleryPlayback {
                 if self.player.timeControlStatus == .paused { self.playing = false }
             }
         }
-        play()
+        if shouldAutoplay { play() }
     }
 
     private func play() {
@@ -85,6 +89,7 @@ final class GalleryPlayback {
     }
 
     func pause() {
+        shouldAutoplay = false
         player.pause()
         playing = false
     }
@@ -100,6 +105,7 @@ final class GalleryPlayback {
     }
 
     func close() {
+        selectionVersion += 1
         pause()
         if let photoRequest { PHImageManager.default().cancelImageRequest(photoRequest) }
         photoRequest = nil

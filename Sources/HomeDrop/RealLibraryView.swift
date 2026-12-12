@@ -468,11 +468,42 @@ struct SelectionMark: View {
     }
 }
 
+@MainActor
+final class PhonePreviews {
+    static let shared = PhonePreviews()
+    private let images = NSCache<NSString, UIImage>()
+    private(set) var generation = 0
+
+    init() {
+        images.totalCostLimit = 32 * 1024 * 1024
+        images.countLimit = 240
+    }
+
+    func clear() {
+        generation += 1
+        images.removeAllObjects()
+    }
+
+    func image(for key: String) -> UIImage? {
+        images.object(forKey: key as NSString)
+    }
+
+    func store(_ image: UIImage, key: String, generation: Int) {
+        guard generation == self.generation, let bitmap = image.cgImage else { return }
+        images.setObject(image, forKey: key as NSString, cost: bitmap.bytesPerRow * bitmap.height)
+    }
+}
+
 struct PhoneThumbnail: View {
     let asset: PHAsset
     let size: CGFloat
     @State private var image: UIImage?
     @State private var requestID: PHImageRequestID?
+    @State private var activeKey: String?
+    private var previewKey: String {
+        let version = asset.modificationDate?.timeIntervalSince1970.description ?? "original"
+        return "\(asset.localIdentifier)|\(version)|\(size)"
+    }
 
     var body: some View {
         SquareMediaFrame { size in
@@ -494,8 +525,14 @@ struct PhoneThumbnail: View {
                 }
             }
         }
-        .onAppear {
-            guard requestID == nil else { return }
+        .task(id: previewKey) {
+            if let requestID { PHImageManager.default().cancelImageRequest(requestID) }
+            requestID = nil
+            let key = previewKey
+            activeKey = key
+            let generation = PhonePreviews.shared.generation
+            image = PhonePreviews.shared.image(for: key)
+            guard image == nil else { return }
             let options = PHImageRequestOptions()
             options.deliveryMode = .opportunistic
             options.isNetworkAccessAllowed = true
@@ -504,12 +541,23 @@ struct PhoneThumbnail: View {
                 targetSize: CGSize(width: size, height: size),
                 contentMode: .aspectFill,
                 options: options
-            ) { result, _ in
-                if let result { image = result }
+            ) { result, info in
+                guard let result else { return }
+                let degraded = info?[PHImageResultIsDegradedKey] as? Bool == true
+                Task { @MainActor in
+                    guard generation == PhonePreviews.shared.generation, activeKey == key else {
+                        return
+                    }
+                    image = result
+                    if !degraded {
+                        PhonePreviews.shared.store(result, key: key, generation: generation)
+                    }
+                }
             }
         }
         .onDisappear {
             if let requestID { PHImageManager.default().cancelImageRequest(requestID) }
+            activeKey = nil
             requestID = nil
             image = nil
         }
@@ -932,6 +980,7 @@ struct CloudMedia: Identifiable {
     let file: CloudFile
     let isVideo: Bool
     var id: String { file.id }
+    var previewID: String { "\(id)|\(file.modifiedAtMs)|\(file.size)" }
 }
 
 struct CloudThumbnail: View {
@@ -973,7 +1022,7 @@ struct CloudImageThumbnail: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .task(id: media.id) {
+        .task(id: media.previewID) {
             image = nil
             failed = false
             do {
@@ -1014,7 +1063,9 @@ struct CloudVideoThumbnail: View {
                 .foregroundStyle(.white)
                 .shadow(radius: 3)
         }
-        .task(id: media.id) {
+        .task(id: media.previewID) {
+            image = nil
+            duration = nil
             guard let url = connection.mediaURL(for: media.file) else { return }
             do {
                 image = try await connection.thumbnail(for: media.file, fallbackToOriginal: false)
