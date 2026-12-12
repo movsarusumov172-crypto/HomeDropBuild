@@ -16,9 +16,9 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
     private lazy var session: URLSession = {
         let configuration = URLSessionConfiguration.background(withIdentifier: Self.identifier)
         configuration.isDiscretionary = false
-        configuration.allowsCellularAccess = false
-        configuration.allowsExpensiveNetworkAccess = false
-        configuration.allowsConstrainedNetworkAccess = false
+        configuration.allowsCellularAccess = true
+        configuration.allowsExpensiveNetworkAccess = true
+        configuration.allowsConstrainedNetworkAccess = true
         return URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
     }()
 

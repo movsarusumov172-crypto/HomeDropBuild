@@ -178,9 +178,10 @@ final class CloudConnection {
             return
         }
         let configuration = URLSessionConfiguration.default
-        configuration.allowsCellularAccess = false
-        configuration.allowsExpensiveNetworkAccess = false
-        configuration.allowsConstrainedNetworkAccess = false
+        // Вне дома телефон работает через VPN-адрес по мобильной сети, её не блокируем.
+        configuration.allowsCellularAccess = true
+        configuration.allowsExpensiveNetworkAccess = true
+        configuration.allowsConstrainedNetworkAccess = true
         self.uploadSession = URLSession(configuration: configuration)
     }
     var address = UserDefaults.standard.string(forKey: "serverAddress")
@@ -196,6 +197,8 @@ final class CloudConnection {
             }
         }
     }
+    var fallbackAddress = UserDefaults.standard.string(forKey: "serverFallbackAddress")
+        ?? "http://10.8.1.3:8090"
     var deviceName = "" {
         didSet { if deviceName != oldValue { clearThumbnails() } }
     }
@@ -236,35 +239,56 @@ final class CloudConnection {
 
     func connect() async {
         needsUnlock = false
-        do {
-            guard let baseURL else { throw ConnectionError.invalidAddress }
-            if address != baseURL.absoluteString { address = baseURL.absoluteString }
-            let device: CurrentDevice = try await request(path: "/api/me")
-            deviceName = device.name
-            folderHasPassword = device.isLocked
-            if device.isLocked && !device.isUnlocked {
-                needsUnlock = true
-                guard let password = try FolderPasswordStore().load(
-                    address: address, device: device.name
-                ) else {
-                    throw ConnectionError.server(
-                        "Папка защищена паролем. Разблокируйте её в настройках."
-                    )
-                }
-                let body = try JSONEncoder().encode(["password": password])
-                let result: UnlockResponse = try await request(path: "/api/unlock", body: body)
-                guard result.isUnlocked else {
-                    throw ConnectionError.server("Не удалось разблокировать пространство")
-                }
-                needsUnlock = false
-            }
-            isConnected = true
-            errorMessage = nil
-            UserDefaults.standard.set(address, forKey: "serverAddress")
-        } catch {
+        guard let primary = Self.validatedServerURL(address) else {
             isConnected = false
-            errorMessage = error.localizedDescription
+            errorMessage = ConnectionError.invalidAddress.localizedDescription
+            return
         }
+        // Дома срабатывает локальный адрес, вне дома — запасной через VPN.
+        var candidates = [primary]
+        if let fallback = Self.validatedServerURL(fallbackAddress), fallback != primary {
+            candidates.append(fallback)
+        }
+        var lastError: Error = ConnectionError.server("Сервер недоступен")
+        for candidate in candidates {
+            address = candidate.absoluteString
+            do {
+                try await connectToCurrentAddress(primaryAddress: primary.absoluteString)
+                UserDefaults.standard.set(address, forKey: "serverAddress")
+                return
+            } catch {
+                lastError = error
+            }
+        }
+        address = primary.absoluteString
+        isConnected = false
+        errorMessage = lastError.localizedDescription
+    }
+
+    private func connectToCurrentAddress(primaryAddress: String) async throws {
+        guard let baseURL else { throw ConnectionError.invalidAddress }
+        let device: CurrentDevice = try await request(path: "/api/me")
+        deviceName = device.name
+        folderHasPassword = device.isLocked
+        if device.isLocked && !device.isUnlocked {
+            needsUnlock = true
+            let store = FolderPasswordStore()
+            // Пароль мог быть сохранён под другим адресом (локальный или VPN).
+            guard let password = try store.load(address: address, device: device.name)
+                ?? store.load(address: primaryAddress, device: device.name) else {
+                throw ConnectionError.server(
+                    "Папка защищена паролем. Разблокируйте её в настройках."
+                )
+            }
+            let body = try JSONEncoder().encode(["password": password])
+            let result: UnlockResponse = try await request(path: "/api/unlock", body: body)
+            guard result.isUnlocked else {
+                throw ConnectionError.server("Не удалось разблокировать пространство")
+            }
+            needsUnlock = false
+        }
+        isConnected = true
+        errorMessage = nil
     }
 
     @discardableResult
@@ -818,6 +842,8 @@ final class CloudConnection {
             throw ConnectionError.invalidAddress
         }
         var request = URLRequest(url: url)
+        // Без этого недоступный адрес (например, локальный вне дома) висит минуту.
+        request.timeoutInterval = 10
         if let body {
             request.httpMethod = method
             request.httpBody = body

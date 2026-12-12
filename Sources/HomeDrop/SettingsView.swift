@@ -2,7 +2,8 @@ import SwiftUI
 
 struct SettingsView: View {
     private enum Field {
-        case address, deviceName, password, currentPassword, newPassword, confirmPassword
+        case address, fallbackAddress, deviceName, password, currentPassword, newPassword,
+            confirmPassword
     }
 
     @AppStorage("appearance") private var appearance = "system"
@@ -10,6 +11,7 @@ struct SettingsView: View {
     @Environment(MediaBackup.self) private var backup
     @Environment(AppLock.self) private var appLock
     @State private var address = ""
+    @State private var fallbackAddress = ""
     @State private var deviceName = ""
     @State private var password = ""
     @State private var claimExisting = false
@@ -41,9 +43,19 @@ struct SettingsView: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
+                TextField("Запасной адрес через VPN", text: $fallbackAddress)
+                    .focused($focusedField, equals: .fallbackAddress)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
+                Text("Если основной адрес недоступен, приложение попробует запасной.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
                 Button("Подключиться") {
                     focusedField = nil
                     connection.address = address
+                    connection.fallbackAddress = fallbackAddress
+                    UserDefaults.standard.set(fallbackAddress, forKey: "serverFallbackAddress")
                     Task { await connection.connect() }
                 }
                 SecureField("Пароль папки, если установлен", text: $password)
@@ -63,6 +75,8 @@ struct SettingsView: View {
                     Button("Войти в пространство") {
                         focusedField = nil
                         connection.address = address
+                        connection.fallbackAddress = fallbackAddress
+                        UserDefaults.standard.set(fallbackAddress, forKey: "serverFallbackAddress")
                         let folder = selectedFolder
                         let enteredPassword = password
                         let shouldRemember = rememberPassword
@@ -96,6 +110,8 @@ struct SettingsView: View {
                     Button("Зарегистрировать устройство") {
                         focusedField = nil
                         connection.address = address
+                        connection.fallbackAddress = fallbackAddress
+                        UserDefaults.standard.set(fallbackAddress, forKey: "serverFallbackAddress")
                         let shouldRemember = rememberPassword
                         Task {
                             let registered = await connection.register(
@@ -125,6 +141,8 @@ struct SettingsView: View {
                 Button("Разблокировать папку") {
                     focusedField = nil
                     connection.address = address
+                    connection.fallbackAddress = fallbackAddress
+                    UserDefaults.standard.set(fallbackAddress, forKey: "serverFallbackAddress")
                     let shouldRemember = rememberPassword
                     Task {
                         let unlocked = await connection.unlock(password: password)
@@ -202,7 +220,7 @@ struct SettingsView: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
-                Text("iOS выбирает время фонового запуска. Передача использует не мобильную сеть.")
+                Text("iOS выбирает время фонового запуска. Передача работает и через мобильную сеть.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -262,6 +280,7 @@ struct SettingsView: View {
         }
         .onAppear {
             address = connection.address
+            fallbackAddress = connection.fallbackAddress
             updatePasswordState()
         }
         .onChange(of: connection.deviceName) { _, _ in updatePasswordState() }
