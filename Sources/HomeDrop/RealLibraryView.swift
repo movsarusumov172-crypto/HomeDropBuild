@@ -16,7 +16,7 @@ struct LibraryView: View {
     }
 }
 
-private struct OpenPhoneAsset: Hashable {
+private struct OpenPhoneAsset: Hashable, Identifiable {
     let asset: PHAsset
     let assets: [PHAsset]
     var id: String { asset.localIdentifier }
@@ -28,9 +28,10 @@ private struct OpenPhoneAsset: Hashable {
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }
 
-private struct OpenCloudMedia: Hashable {
+private struct OpenCloudMedia: Hashable, Identifiable {
     let media: CloudMedia
     let items: [CloudMedia]
+    var id: String { media.id }
 
     static func == (left: OpenCloudMedia, right: OpenCloudMedia) -> Bool {
         left.media.id == right.media.id
