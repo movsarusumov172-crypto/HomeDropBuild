@@ -7,7 +7,6 @@ struct GalleryViewer: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.safeAreaInsets) private var safeAreaInsets
     @Environment(CloudConnection.self) private var connection
     @Environment(MediaBackup.self) private var backup
     @State private var playback = GalleryPlayback()
@@ -128,24 +127,26 @@ struct GalleryViewer: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 if controlsVisible {
-                    VStack(spacing: 0) {
-                        ViewerHeader(date: page.date) { menu }
-                        Spacer()
-                        if adjusting {
-                            ViewerAdjustments(brightness: $brightness, contrast: $contrast)
-                        }
-                        if page.isVideo {
-                            GalleryTransport(playback: playback)
-                                .padding(.top, 8)
-                                .padding(.bottom, 10)
-                        }
-                        ViewerFilmstrip(collection: collection, index: $index)
-                        actions
-                    }
                     // Страницы игнорируют безопасную зону: иначе верхние кнопки
                     // уходят под чёлку, а нижние — под полоску Home.
-                    .padding(.top, safeAreaInsets.top + 4)
-                    .padding(.bottom, safeAreaInsets.bottom + 4)
+                    GeometryReader { screen in
+                        VStack(spacing: 0) {
+                            ViewerHeader(date: page.date) { menu }
+                            Spacer()
+                            if adjusting {
+                                ViewerAdjustments(brightness: $brightness, contrast: $contrast)
+                            }
+                            if page.isVideo {
+                                GalleryTransport(playback: playback)
+                                    .padding(.top, 8)
+                                    .padding(.bottom, 10)
+                            }
+                            ViewerFilmstrip(collection: collection, index: $index)
+                            actions
+                        }
+                        .padding(.top, screen.safeAreaInsets.top + 4)
+                        .padding(.bottom, screen.safeAreaInsets.bottom + 4)
+                    }
                 }
             }
             .buttonStyle(.plain)
