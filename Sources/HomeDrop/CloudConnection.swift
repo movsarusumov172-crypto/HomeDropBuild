@@ -187,6 +187,7 @@ final class CloudConnection {
     private static let homeServer = "http://192.168.0.57:8090"
     // Ключ доступа nginx на VPS, намеренно вшит в IPA. Старый ключ отозван
     // заменой location на сервере 13 декабря 2026.
+    // Реальный ключ вшивает CI из GitHub Secret HOME_DROP_ENTRY_CODE.
     private static let internetEntryCode = "__HOME_DROP_ENTRY_CODE__"
     static let internetServer = "https://saverstt.ru/" + internetEntryCode
     // Адрес из сборок с VPN-фолбэком; больше не работает, нужен только для миграции.

@@ -28,6 +28,15 @@ jobs:
             exit 1
           fi
           xcodebuild -version
+      - name: Inject entry key from secret
+        env:
+          ENTRY_CODE: ${{ secrets.HOME_DROP_ENTRY_CODE }}
+        run: |
+          if [ -z "$ENTRY_CODE" ]; then
+            echo 'Secret HOME_DROP_ENTRY_CODE пуст' >&2
+            exit 1
+          fi
+          sed -i '' "s/__HOME_DROP_ENTRY_CODE__/$ENTRY_CODE/" Sources/HomeDrop/CloudConnection.swift
       - name: Build for iPhone
         run: |
           xcodebuild build \
