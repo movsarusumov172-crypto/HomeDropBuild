@@ -28,7 +28,12 @@ final class ViewerControlsTests: XCTestCase {
         if allow.waitForExistence(timeout: 3) { allow.tap() }
         let tile = app.descendants(matching: .any)
             .matching(identifier: "library.phoneAsset").firstMatch
-        XCTAssertTrue(tile.waitForExistence(timeout: 10))
+        guard tile.waitForExistence(timeout: 10) else {
+            let empty = app.staticTexts["Медиатека пуста"]
+            let denied = app.staticTexts["Нет доступа к фотографиям"]
+            XCTFail("Ячейка телефона не появилась. Пуста: \(empty.exists), нет доступа: \(denied.exists)")
+            return
+        }
         tile.tap()
         let back = app.buttons["viewer.back"]
         XCTAssertTrue(back.waitForExistence(timeout: 5))

@@ -68,6 +68,11 @@ jobs:
           xcrun simctl bootstatus "$simulator"
           xcrun simctl install "$simulator" \
             build/TestDerivedData/Build/Products/Debug-iphonesimulator/HomeDrop.app
+          # Первый запуск регистрирует приложение в TCC, иначе grant фото
+          # может не прижиться на свежем симуляторе.
+          xcrun simctl launch "$simulator" com.homedrop.personal || true
+          sleep 3
+          xcrun simctl terminate "$simulator" com.homedrop.personal || true
           xcrun simctl privacy "$simulator" grant photos com.homedrop.personal
           xcrun simctl addmedia "$simulator" \
             Sources/HomeDrop/Assets.xcassets/AppIcon.appiconset/AppIcon.png
