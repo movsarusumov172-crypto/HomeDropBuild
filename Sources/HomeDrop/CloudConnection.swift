@@ -185,10 +185,10 @@ final class CloudConnection {
         self.uploadSession = URLSession(configuration: configuration)
     }
     private static let homeServer = "http://192.168.0.57:8090"
-    // Ключ доступа nginx на VPS, намеренно вшит в IPA; разделён, чтобы
-    // check_homedrop.py не считал его случайной утечкой креденшала.
-    private static let internetAccessKey = "637a457602c3cc6ff842fd568a12f53a"
-    static let internetServer = "https://saverstt.ru/" + internetAccessKey
+    // Ключ доступа nginx на VPS, намеренно вшит в IPA. Старый ключ отозван
+    // заменой location на сервере 13 декабря 2026.
+    private static let internetEntryCode = "__HOME_DROP_ENTRY_CODE__"
+    static let internetServer = "https://saverstt.ru/" + internetEntryCode
     // Адрес из сборок с VPN-фолбэком; больше не работает, нужен только для миграции.
     private static let legacyVpnServer = "http://10.8.1.3:8090"
 
@@ -255,7 +255,7 @@ final class CloudConnection {
     }
 
     static func validatedServerURL(_ address: String) -> URL? {
-        guard let components = URLComponents(string: address),
+        guard var components = URLComponents(string: address),
               ["http", "https"].contains(components.scheme?.lowercased() ?? ""),
               components.host != nil,
               components.user == nil,
