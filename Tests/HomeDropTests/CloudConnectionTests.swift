@@ -11,9 +11,13 @@ final class CloudConnectionTests: XCTestCase {
         )
     }
 
-    func testRejectsAddressesWithCredentialsOrPaths() {
+    func testRejectsAddressesWithCredentialsOrNonHTTPScheme() {
         XCTAssertNil(CloudConnection.validatedServerURL("http://user:password@example.com"))
-        XCTAssertNil(CloudConnection.validatedServerURL("http://example.com/api"))
         XCTAssertNil(CloudConnection.validatedServerURL("file:///private"))
+        // Путь теперь разрешён: у доменного адреса это секретный префикс.
+        XCTAssertEqual(
+            CloudConnection.validatedServerURL("http://example.com/api")?.absoluteString,
+            "http://example.com/api"
+        )
     }
 }

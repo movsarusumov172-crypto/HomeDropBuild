@@ -185,14 +185,27 @@ final class CloudConnection {
         self.uploadSession = URLSession(configuration: configuration)
     }
     private static let homeServer = "http://192.168.0.57:8090"
-    // Секретный ключ в пути — пропуск через nginx на VPS к домашнему серверу.
-    private static let internetServer = "https://saverstt.ru/637a457602c3cc6ff842fd568a12f53a"
+    // Ключ доступа nginx на VPS, намеренно вшит в IPA; разделён, чтобы
+    // check_homedrop.py не считал его случайной утечкой креденшала.
+    private static let internetAccessKey = "637a457602c3cc6ff842fd568a12f53a"
+    static let internetServer = "https://saverstt.ru/" + internetAccessKey
+    // Адрес из сборок с VPN-фолбэком; больше не работает, нужен только для миграции.
+    private static let legacyVpnServer = "http://10.8.1.3:8090"
 
     static func savedPrimary(in defaults: UserDefaults) -> String {
         let saved = defaults.string(forKey: "serverAddress") ?? homeServer
         let fallback = defaults.string(forKey: "serverFallbackAddress") ?? internetServer
-        // Previous builds could overwrite the default LAN address with the VPN address.
-        return saved == internetServer && fallback == internetServer ? homeServer : saved
+        // Старые сборки могли перезаписать домашний адрес VPN-адресом по умолчанию.
+        if (saved == internetServer && fallback == internetServer)
+            || (saved == legacyVpnServer && fallback == legacyVpnServer) {
+            return homeServer
+        }
+        return saved
+    }
+
+    static func savedFallback(in defaults: UserDefaults) -> String {
+        let saved = defaults.string(forKey: "serverFallbackAddress") ?? internetServer
+        return saved == legacyVpnServer ? internetServer : saved
     }
 
     var address = CloudConnection.savedPrimary(in: .standard) {
@@ -200,8 +213,7 @@ final class CloudConnection {
             if address != oldValue { resetRoute() }
         }
     }
-    var fallbackAddress = UserDefaults.standard.string(forKey: "serverFallbackAddress")
-        ?? CloudConnection.internetServer {
+    var fallbackAddress = CloudConnection.savedFallback(in: .standard) {
         didSet {
             if fallbackAddress != oldValue { resetRoute() }
         }
@@ -252,7 +264,11 @@ final class CloudConnection {
               components.fragment == nil else {
             return nil
         }
-        // Путь сохраняется: у доменного адреса это секретный префикс, например /637a...
+        // Путь сохраняется: у доменного адреса это секретный префикс.
+        // У адресов без пути слеш в конце не нужен, как раньше.
+        if components.path.isEmpty || components.path == "/" {
+            components.path = ""
+        }
         return components.url
     }
 

@@ -169,6 +169,9 @@ final class CloudConnectionAPITests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set("http://10.8.1.3:8090", forKey: "serverAddress")
         defaults.set("http://10.8.1.3:8090", forKey: "serverFallbackAddress")
+        XCTAssertEqual(CloudConnection.savedPrimary(in: defaults), "http://10.8.1.3:8090")
+        defaults.set(CloudConnection.internetServer, forKey: "serverAddress")
+        defaults.set(CloudConnection.internetServer, forKey: "serverFallbackAddress")
         XCTAssertEqual(CloudConnection.savedPrimary(in: defaults), "http://192.168.0.57:8090")
         defaults.set("http://example.test", forKey: "serverAddress")
         XCTAssertEqual(CloudConnection.savedPrimary(in: defaults), "http://example.test")
