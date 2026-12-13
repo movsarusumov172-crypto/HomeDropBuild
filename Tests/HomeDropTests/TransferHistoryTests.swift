@@ -40,6 +40,13 @@ final class TransferHistoryTests: XCTestCase {
         task.resume()
         history.pause(id)
         XCTAssertEqual(history.records.first?.status, "paused")
+        // Переход задачи в suspended происходит не мгновенно; без ожидания
+        // resume молча пропускает и статус остаётся paused.
+        let deadline = Date().addingTimeInterval(5)
+        while task.state != .suspended && Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        XCTAssertEqual(task.state, .suspended)
         history.resume(id)
         XCTAssertEqual(history.records.first?.status, "active")
         history.cancel(id, byUser: true)

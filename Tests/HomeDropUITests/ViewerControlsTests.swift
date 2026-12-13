@@ -23,9 +23,19 @@ final class ViewerControlsTests: XCTestCase {
         let phone = app.buttons["Телефон"]
         XCTAssertTrue(phone.waitForExistence(timeout: 10))
         phone.tap()
+        // Если grant через simctl не прижился, приложение показывает системный
+        // алерт Photos; он может быть в иерархии приложения или SpringBoard.
         let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let allow = system.alerts.buttons["Allow Full Access"]
-        if allow.waitForExistence(timeout: 3) { allow.tap() }
+        let allowLabels = ["Allow Full Access", "Allow Access to All Photos", "Разрешить весь доступ", "Разрешить"]
+        alertLoop: for host in [app, system] {
+            for label in allowLabels {
+                let button = host.alerts.buttons[label]
+                if button.waitForExistence(timeout: 1) {
+                    button.tap()
+                    break alertLoop
+                }
+            }
+        }
         let tile = app.descendants(matching: .any)
             .matching(identifier: "library.phoneAsset").firstMatch
         guard tile.waitForExistence(timeout: 10) else {
